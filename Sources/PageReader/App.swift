@@ -13,6 +13,8 @@ struct PageReaderApp: App {
                 .task { await SelfCheck.runIfAsked(reader, kindle) }
         }
         .defaultSize(width: 1400, height: 900)
+        // Nothing but the title is up there, so it takes as little height as it can.
+        .windowToolbarStyle(.unifiedCompact)
         .commands {
             CommandGroup(after: .newItem) { KindleButton().keyboardShortcut("k", modifiers: [.command, .shift]) }
             CommandGroup(replacing: .undoRedo) {
@@ -120,6 +122,7 @@ struct ReaderWindow: View {
     @State private var keys: Any?
     @State private var adding = false
     @State private var pagesWidth = 400.0
+    @State private var isLeftEdgeHeld = false
     @State private var removing: Library.Book?
     @State private var moving: Library.Book?
     @State private var choosingMoved = false
@@ -144,24 +147,36 @@ struct ReaderWindow: View {
                 case .find: FindList(reader: reader)
                 }
             }
-            .frame(maxHeight: .infinity)
-            .safeAreaInset(edge: .top) {
-                SideTabs(reader: reader)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .scrollContentBackground(.hidden)
+            .safeAreaInset(edge: .top, spacing: 8) {
+                VStack(spacing: 0) {
+                    SideTabs(reader: reader)
+                    Divider()
+                }
+                .background(Color.leftColumn)
             }
             .safeAreaInset(edge: .bottom) {
                 if reader.side == .books {
                     VStack(alignment: .leading, spacing: 8) {
-                        Button("PDF を追加…", systemImage: "plus") { adding = true }
-                        KindleButton()
                         Divider()
                         BackupBar(reader: reader)
                     }
-                    .buttonStyle(.borderless).padding(8)
+                    .buttonStyle(.borderless).padding(8).background(Color.leftColumn)
                 }
             }
-            .navigationSplitViewColumnWidth(min: 240, ideal: 260)
+            // The system's gray for such a column is nearly that behind the pages.
+            .background { Color.leftColumn.ignoresSafeArea() }
+            .overlay(alignment: .trailing) { LeftEdge(isHeld: $isLeftEdgeHeld, width: 4) }
+            .navigationSplitViewColumnWidth(min: 240, ideal: LeftEdge.first)
         } detail: {
-            detail
+            detail.overlay(alignment: .leading) {
+                if columns != .detailOnly {
+                    Color(nsColor: .separatorColor).frame(width: 1).frame(width: 6, alignment: .leading)
+                        .overlay { EdgeMark(isShown: isLeftEdgeHeld) }
+                        .overlay(alignment: .leading) { LeftEdge(isHeld: $isLeftEdgeHeld, width: 8) }
+                }
+            }
         }
         .navigationTitle(reader.book.map { fitted($0.title, width: pagesWidth - 32 - (columns == .detailOnly ? 130 : 0)) } ?? "Page Reader")
         .onChange(of: reader.leftToggles) { withAnimation { columns = columns == .detailOnly ? .all : .detailOnly } }
@@ -179,12 +194,19 @@ struct ReaderWindow: View {
     }
 
     private var shelf: some View {
-        List(selection: Binding(get: { reader.book?.id }, set: { id in
-            // A moment later: opening a book changes the list, which is still busy with the click.
-            Task { if let book = reader.books.first(where: { $0.id == id }), id != reader.book?.id { reader.open(book) } }
-        })) {
-            ForEach(reader.books) { book in
-                BookRow(book: book) { actions(book) }.tag(book.id).contextMenu { actions(book) }
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                Button("PDF を追加…", systemImage: "plus") { adding = true }
+                KindleButton()
+            }
+            .buttonStyle(.borderless).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 8)
+            List(selection: Binding(get: { reader.book?.id }, set: { id in
+                // A moment later: opening a book changes the list, which is still busy with the click.
+                Task { if let book = reader.books.first(where: { $0.id == id }), id != reader.book?.id { reader.open(book) } }
+            })) {
+                ForEach(reader.books) { book in
+                    BookRow(book: book) { actions(book) }.tag(book.id).contextMenu { actions(book) }
+                }
             }
         }
     }
@@ -448,7 +470,7 @@ struct BookRow<Actions: View>: View {
             }
             .frame(width: 36, height: 48)
             VStack(alignment: .leading, spacing: 2) {
-                Text(book.title).lineLimit(2)
+                Text(book.title).fontWeight(.medium).lineLimit(2)
                 if let author = book.author { Text(author).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 if book.fileName != book.title { Text(book.fileName).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
             }

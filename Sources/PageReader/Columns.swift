@@ -25,13 +25,13 @@ struct Columns<Pages: View, Translation: View, Asking: View>: View {
                 pages.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .onGeometryChange(for: CGFloat.self, of: \.size.width) { pagesWidth = $0 }
                 if reader.isTranslationOpen {
-                    ColumnEdge(width: $translationWidth, limits: least...mostTranslation)
+                    ColumnEdge(width: $translationWidth, first: 440, limits: least...mostTranslation)
                     translation.frame(width: min(max(translationWidth, least), mostTranslation)).frame(maxHeight: .infinity).background(.background)
                 } else {
                     ColumnStrip(title: "翻訳", symbol: "translate", hint: "このページの訳と英語の解説 (⌘T)") { reader.showTranslation(true) }
                 }
                 if reader.isAskingOpen {
-                    ColumnEdge(width: $askingWidth, limits: least...mostAsking)
+                    ColumnEdge(width: $askingWidth, first: 320, limits: least...mostAsking)
                     asking.frame(width: asked).frame(maxHeight: .infinity).background(.background)
                 } else {
                     ColumnStrip(title: "AI", symbol: "bubble.left", hint: "この Mac の AI に、ページや選んだ文字について聞く (⌘J)") { reader.showAsking(true) }
@@ -87,25 +87,9 @@ struct ColumnHeader<Actions: View>: View {
     }
 }
 
-/// The line to the left of a column, which can be dragged.
-private struct ColumnEdge: View {
-    @Binding var width: Double
-    let limits: ClosedRange<Double>
-    @State private var before: Double?
-
-    var body: some View {
-        Divider().overlay {
-            Color.clear.frame(width: 9).contentShape(.rect).pointerStyle(.columnResize)
-                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { drag in
-                        let start = before ?? min(max(width, limits.lowerBound), limits.upperBound)
-                        before = start
-                        width = min(max(start - drag.translation.width, limits.lowerBound), limits.upperBound)
-                    }
-                    .onEnded { _ in before = nil })
-        }
-        .zIndex(1)
-    }
+extension Color {
+    /// Nearly white, for the column at the left to stand out from the gray behind the pages.
+    static let leftColumn = Color(nsColor: NSColor(name: nil) { NSColor(hex: $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? "#171717" : "#fafafa") })
 }
 
 /// A title cut to the width of the pages: the window would let it run on over the translation.

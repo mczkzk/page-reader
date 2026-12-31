@@ -4,7 +4,7 @@ import SwiftUI
 /// Opens the window; for the menu and the shelf.
 struct KindleButton: View {
     @Environment(\.openWindow) private var openWindow
-    var body: some View { Button("Kindle の画面を訳す…", systemImage: "text.viewfinder") { openWindow(id: "kindle") } }
+    var body: some View { Button("Kindle の画面を翻訳…", systemImage: "text.viewfinder") { openWindow(id: "kindle") } }
 }
 
 /// A narrow window to stand beside Kindle, with the translation of the page Kindle shows.

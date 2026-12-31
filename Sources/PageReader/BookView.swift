@@ -14,6 +14,7 @@ struct BookView: NSViewRepresentable {
         view.delegate = view.links
         view.displaysAsBook = true
         view.autoScales = true
+        view.backgroundColor = NSColor(name: nil) { NSColor(hex: $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? "#262626" : "#e5e5e5") }
         view.minScaleFactor = 0.25 * printedSize
         view.maxScaleFactor = 5 * printedSize
         reader.view = view
@@ -302,6 +303,7 @@ final class PointedPDFView: PDFView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard !EdgeView.isPointedAt else { return }
         super.mouseMoved(with: event)
         let point = convert(event.locationInWindow, from: nil)
         guard let reader, let page = page(for: point, nearest: false) else { return }
@@ -407,6 +409,7 @@ final class PointedPDFView: PDFView {
     }
 
     override func setCursorFor(_ area: PDFAreaOfInterest) {
+        guard !EdgeView.isPointedAt else { return }
         if takesMouse { (tool == .eraser ? NSCursor.disappearingItem : .crosshair).set() } else { super.setCursorFor(area) }
     }
 

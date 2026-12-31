@@ -74,6 +74,41 @@ extension SelfCheck {
         await hand.realKey(42, .maskCommand)
         await hand.wait(700)
         hand.check("and opens it", abs(view.convert(CGPoint.zero, to: nil).x - pagesLeft) < 2, view.convert(CGPoint.zero, to: nil).x)
+        // The edges, found by the pointer and dragged. The left one also from the column's own side.
+        reader.showAsking(true)
+        await hand.wait(500)
+        for (name, x, by) in [("left", { onPages(0) + 6 }, 50.0), ("left, from within", { onPages(0) - 3 }, -50.0), ("translation", { onPages(view.bounds.width) - 3 }, 30.0), ("translation, from within", { onPages(view.bounds.width) + 7 }, -30.0), ("AI", { window.frame.width - onAsking() + 6 }, 30.0)] as [(String, () -> Double, Double)] {
+            let from = CGPoint(x: x(), y: top - 200), sizes = widths()
+            // Entering a view is only told by the real mouse, so it is told here; then the views below hear of the move, as they would.
+            // By its place, as the system's own handle of the left column lies over a part of it.
+            let edge = edges(in: window.contentView!).first { $0.convert($0.bounds, to: nil).contains(from) }
+            let move = NSEvent.mouseEvent(with: .mouseMoved, location: from, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+            edge?.mouseEntered(with: move)
+            view.mouseMoved(with: move)
+            find(PointedTextView.self, in: window.contentView!)?.mouseMoved(with: move)
+            await hand.wait(300)
+            hand.check("edge, \(name): the pointer shows it can be dragged", EdgeView.isPointedAt && NSCursor.current == .resizeLeftRight, "\(EdgeView.isPointedAt) \(NSCursor.current)")
+            if by == 50 || by == 30 { await picture(of: window, to: named("edge-\(name)")) }
+            hand.mouse(.leftMouseDown, from)
+            for step in 1...5 { hand.mouse(.leftMouseDragged, CGPoint(x: from.x + by * Double(step) / 5, y: from.y)); await hand.wait(30) }
+            hand.mouse(.leftMouseUp, CGPoint(x: from.x + by, y: from.y))
+            await hand.wait(300)
+            hand.check("edge, \(name): it follows", zip(sizes, widths()).contains { abs(abs($0 - $1) - abs(by)) < 3 }, "\(sizes) \(widths())")
+            edge?.mouseExited(with: move)
+            await hand.wait(200)
+            hand.check("edge, \(name): and is let go", !EdgeView.isPointedAt)
+        }
+        func edges(in view: NSView) -> [EdgeView] { (view as? EdgeView).map { [$0] } ?? view.subviews.flatMap(edges) }
+        func onPages(_ x: Double) -> Double { view.convert(CGPoint(x: x, y: 0), to: nil).x }
+        func onAsking() -> Double { UserDefaults.standard.object(forKey: "askingWidth") as? Double ?? 320 }
+        func widths() -> [Double] { [onPages(0), window.frame.width - onPages(view.bounds.width), onAsking()] }
+        for edge in edges(in: window.contentView!) {
+            let press = NSEvent.mouseEvent(with: .leftMouseDown, location: edge.convert(CGPoint(x: 2, y: 200), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 2, pressure: 1)!
+            edge.mouseDown(with: press)
+        }
+        await hand.wait(400)
+        hand.check("a double click gives each its first width back", abs(onPages(0) - LeftEdge.first) < 12 && onAsking() == 320 && UserDefaults.standard.double(forKey: "translationWidth") == 440, widths())
+        reader.showAsking(false)
         guard let japanese = reader.books.first(where: { $0.id != book.id }) else { return }
         reader.open(japanese)
         await hand.wait(1000)
@@ -98,5 +133,8 @@ extension SelfCheck {
         await hand.wait(300)
         hand.check("and back", reader.isTranslationOpen && !reader.isAskingOpen)
         window.setFrame(frame, display: true)
+        window.appearance = NSAppearance(named: .darkAqua)
+        await hand.wait(400)
+        await picture(of: window, to: named("dark"))
     }
 }

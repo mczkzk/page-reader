@@ -55,7 +55,7 @@ extension SelfCheck {
         }
         NSApp.activate()
         try? await Task.sleep(for: .seconds(1))
-        let opened = press("Kindle の画面を訳す…", in: NSApp.mainMenu)
+        let opened = press("Kindle の画面を翻訳…", in: NSApp.mainMenu)
         try? await Task.sleep(for: .seconds(1))
         guard let beside = NSApp.windows.first(where: { $0.isVisible && $0.contentView.flatMap { find(KindleTextView.self, in: $0) } != nil }), let words = find(KindleTextView.self, in: beside.contentView!) else {
             print("FAILED no window beside Kindle, menu found:", opened)

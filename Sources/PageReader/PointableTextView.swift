@@ -79,9 +79,12 @@ class PointableTextView: NSTextView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard !EdgeView.isPointedAt else { return }
         super.mouseMoved(with: event)
         point(at: characterIndex(at: event))
     }
+
+    override func cursorUpdate(with event: NSEvent) { if !EdgeView.isPointedAt { super.cursorUpdate(with: event) } }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
