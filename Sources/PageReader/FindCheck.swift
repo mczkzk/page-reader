@@ -59,8 +59,12 @@ extension SelfCheck {
                 reader.go(to: chapter)
                 let there = view.position, box = document.page(at: chapter.page - 1)!.bounds(for: .cropBox)
                 // The last pages cannot be scrolled up to the line.
-                let end = view.documentView!.enclosingScrollView!.contentView.bounds.minY <= 1
-                if reader.chapter != chapter || !end && (there?.page != chapter.page || abs(there!.scroll * box.height - chapter.top) > 4) { wrong.append(chapter.id) }
+                let pages = view.documentView!, seen = pages.enclosingScrollView!.contentView.bounds
+                let end = pages.isFlipped ? seen.maxY >= pages.frame.maxY - 1 : seen.minY <= 1
+                if reader.chapter != chapter || !end && (there?.page != chapter.page || abs(there!.scroll * box.height - chapter.top) > 4) {
+                    wrong.append(chapter.id)
+                    print("   \(chapter.id) begins on page \(chapter.page) at \(Int(chapter.top)), shown \(describe(there)), marked \(reader.chapter?.id ?? -1)")
+                }
             }
             hand.check("each of the \(chapters.count) entries leads to its place and is marked", wrong.isEmpty, wrong)
             hand.check("only the parts being read are open", reader.opened == Set(reader.chapter?.parents ?? []), reader.opened)

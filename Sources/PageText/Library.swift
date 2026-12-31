@@ -172,6 +172,14 @@ public final class Library {
         try db.rows("INSERT OR REPLACE INTO page_notes (document_id, page_number, notes, model) VALUES (?, ?, ?, ?)", book, page, String(decoding: JSONEncoder().encode(notes), as: UTF8.self), model)
     }
 
+    public func summary(of book: Int, _ pages: ChapterPages) throws -> String? {
+        try db.rows("SELECT text FROM summaries WHERE document_id = ? AND first_page = ? AND last_page = ?", book, pages.first, pages.last).first?[0]
+    }
+
+    public func save(_ summary: String, of book: Int, _ pages: ChapterPages, model: String) throws {
+        try db.rows("INSERT OR REPLACE INTO summaries (document_id, first_page, last_page, title, model, text) VALUES (?, ?, ?, ?, ?, ?)", book, pages.first, pages.last, pages.title, model, summary)
+    }
+
     // The fingerprint of the file's bytes tells whether a file chosen for a book that was moved
     // is the same one: its notes would lie on the wrong pages of another.
 

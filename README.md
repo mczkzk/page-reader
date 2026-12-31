@@ -7,7 +7,7 @@ to take the place of PDF Reader.
 ./build-app.sh     # .build/Page Reader.app
 swift test         # the library, the number check, telling languages
 swift run -c release Probe columns     # reading and marking a page with two columns
-./check.sh kindle "notes 2 60" "find 2 60" "marks 2 60" "2 150"        # book ids and pages
+./check.sh kindle "notes 2 60" "summary 2 60" "find 2 60" "marks 2 60" "2 150"        # book ids and pages
 ```
 
 The last one works the app as a reader would, with the mouse and the keys, on a copy of the library.
@@ -30,6 +30,9 @@ Technical terms and hard English words are explained below the paragraph they ar
 AI picks the terms. The words are picked by a list of common words (`HardWords.swift`), for a reader who knows
 about 3000, because a small AI picks mostly plain ones. The AI is a model in Ollama on this Mac
 (`LocalAI.swift`); one that would run on a server elsewhere is never used.
+
+The chapter being read is summed up above the table of contents, by the same AI, whenever it has nothing to do
+for the page on the screen (`Summary.swift`, `ChapterSummary.swift`). Summaries made by PDF Reader are kept.
 
 The word list (`Sources/PageText/Resources/words.txt`) is made from the
 [New General Service List](https://www.newgeneralservicelist.com) by Browne, C., Culligan, B. and Phillips, J.,

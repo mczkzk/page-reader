@@ -80,9 +80,9 @@ public actor LocalAI {
         return request
     }
 
-    private func ask(_ path: String, _ body: [String: Any]?) async throws -> Data {
+    private func ask(_ path: String, _ body: [String: Any]?, format: String? = nil) async throws -> Data {
         do {
-            let (data, response) = try await session.data(for: request(path, body))
+            let (data, response) = try await session.data(for: request(path, body, format: format))
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Problem.refused(String(decoding: data.prefix(200), as: UTF8.self)) }
             return data
         } catch let error as URLError { throw Self.readable(error) }
@@ -94,6 +94,27 @@ public actor LocalAI {
         case .cannotConnectToHost, .networkConnectionLost, .cannotFindHost: Problem.notRunning
         default: Problem.refused(error.localizedDescription)
         }
+    }
+
+    private struct Whole: Decodable {
+        struct Message: Decodable { let content: String }
+        let message: Message
+    }
+
+    /// The whole answer at once, in the form that `format` describes.
+    func answer<Answer: Decodable>(_ content: String, _ format: String, model: String) async throws -> Answer {
+        var body: [String: Any] = [
+            "model": model, "stream": false,
+            "messages": [
+                ["role": "system", "content": "You summarize books for a Japanese reader. You write short, natural Japanese, and only what is in the text. Technical terms and names stay as they are written there."],
+                ["role": "user", "content": content],
+            ],
+            "options": ["num_ctx": 8192, "temperature": 0.2, "num_predict": 1200],
+        ]
+        if await canThink(model) { body["think"] = false }
+        let whole = try JSONDecoder().decode(Whole.self, from: try await ask("chat", body, format: format))
+        guard let answer = try? JSONDecoder().decode(Answer.self, from: Data(whole.message.content.utf8)) else { throw Problem.refused("答えが途中で終わりました") }
+        return answer
     }
 
     // MARK: Notes

@@ -34,6 +34,7 @@ final class Reader {
         let boxes: [CGRect]
     }
     private(set) var explained: [Explained] = []
+    let summary = ChapterSummary()
     private(set) var noteWork = NoteWork.none
     /// The note pointed at, by its place in `explained`.
     var pointedNote: Int?
@@ -137,6 +138,7 @@ final class Reader {
         if let library { marks.open(book.id, in: library) }
         finder.open(URL(fileURLWithPath: book.path), pageCount: opened.pageCount)
         chapters = contents(of: opened)
+        summary.open(library.map { .init(book: book.id, document: opened, library: $0) })
         if book.language != .japanese {
             // With a copy of its own: PDFKit's documents must not be read from two sides at once.
             wordCounts = Task.detached(priority: .utility) {
@@ -158,6 +160,7 @@ final class Reader {
         marks.close()
         finder.close()
         openedByItself = []
+        summary.open(nil)
         (chapters, chapter, opened, behind, ahead, landed, wandered) = ([], nil, [], [], [], nil, nil)
         (book, document, content, beginning, pointedAt) = (nil, nil, nil, nil, nil)
         translations = [:]
@@ -289,6 +292,7 @@ final class Reader {
     private func read(_ chapter: Chapter?) {
         guard chapter != self.chapter else { return }
         self.chapter = chapter
+        summary.show(chapter.map { chapterPages(around: $0, in: chapters, pageCount: document?.pageCount ?? 1) })
         // What opened by itself closes again; what the reader opened stays.
         let parents = Set(chapter?.parents ?? []), kept = opened.subtracting(openedByItself)
         openedByItself = parents.subtracting(kept)
@@ -361,7 +365,9 @@ final class Reader {
     func explain() {
         noteTask?.cancel()
         (explained, noteWork, pointedNote) = ([], .none, nil)
-        guard let content, let book, let document, !content.isJapanese, NoteWork.isWanted else { return }
+        // The page on the screen comes before the summary: the AI does one thing at a time.
+        summary.hold()
+        guard let content, let book, let document, !content.isJapanese, NoteWork.isWanted else { return summary.goOn() }
         var waiting: [(page: Int, paragraphs: [(index: Int, sentences: [String])])] = []
         for page in Set(content.places.map(\.sentence.page)).sorted() {
             if let saved = (try? library?.notes(of: book.id, page: page)) ?? nil {
@@ -373,7 +379,7 @@ final class Reader {
                 }))
             }
         }
-        guard !waiting.isEmpty else { return }
+        guard !waiting.isEmpty else { return summary.goOn() }
         let translating = work
         noteTask = Task {
             // The translation comes first, and pages only passed by are left alone.
@@ -396,6 +402,7 @@ final class Reader {
                 }
                 noteWork = .none
             } catch { if !Task.isCancelled { noteWork = .failed(error.localizedDescription) } }
+            if !Task.isCancelled { summary.goOn() }
         }
     }
 

@@ -142,6 +142,22 @@ if arguments[1] == "columns" {
         }
         let chapters = contents(of: pdf)
         print("   contents: \(chapters.count) entries, depth \(chapters.map(\.depth).max() ?? 0), with a place on the page: \(chapters.filter { $0.top > 0 }.count)")
+    } else if arguments[1] == "chapters" {
+        // Whether PDF Reader's summaries are found by the same pages.
+        let library = try! Library(), chapters = contents(of: pdf), book = Int(arguments[2])!
+        let all = Set(chapters.map { chapterPages(around: $0, in: chapters, pageCount: pdf.pageCount) }).sorted { $0.first < $1.first }
+        for pages in all { print(pages.first, pages.last, try! library.summary(of: book, pages) == nil ? "-" : "saved", pages.title.prefix(40)) }
+    } else if arguments[1] == "summary" {
+        let chapters = contents(of: pdf), model = try await LocalAI.shared.model()
+        for number in arguments.dropFirst(3).compactMap({ Int($0) }) {
+            guard let entry = chapter(at: number, top: 0, in: chapters) else { continue }
+            let pages = chapterPages(around: entry, in: chapters, pageCount: pdf.pageCount), start = Date()
+            guard var work = SummaryWork(title: pages.title, pages: (pages.first...pages.last).map { pdf.page(at: $0 - 1)?.string ?? "" }) else { print("too short:", pages); continue }
+            print("\(pages.title), pages \(pages.first) to \(pages.last), \(work.pieces.count) pieces")
+            var summary: String?
+            while summary == nil { summary = try await work.next(.shared, model: model); print(String(format: "  %5.1f s", Date().timeIntervalSince(start))) }
+            print(summary!)
+        }
     } else if arguments[1] == "hard" {
         let start = Date(), counts = HardWords.counts(in: (0..<pdf.pageCount).map { pdf.page(at: $0)!.string ?? "" })
         print(String(format: "counted in %.1f s; met again and again:", Date().timeIntervalSince(start)), counts.filter { $0.value >= 12 }.sorted { $0.value > $1.value }.prefix(40).map(\.key).joined(separator: ", "))

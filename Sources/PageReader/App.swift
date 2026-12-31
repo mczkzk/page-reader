@@ -120,7 +120,11 @@ struct ReaderWindow: View {
             Group {
                 switch reader.side {
                 case .books: shelf
-                case .contents: ContentsList(reader: reader)
+                case .contents:
+                    VStack(spacing: 0) {
+                        ChapterSummaryView(summary: reader.summary)
+                        ContentsList(reader: reader)
+                    }
                 case .marks: MarkList(reader: reader)
                 case .find: FindList(reader: reader)
                 }

@@ -19,7 +19,7 @@ enum SelfCheck {
         try? await Task.sleep(for: .seconds(1))
         print("at start: \(describe(reader.view?.position)) in book \(reader.book?.id ?? 0)")
         Task {
-            try? await Task.sleep(for: .seconds(part == "notes" ? 110 : 40))
+            try? await Task.sleep(for: .seconds(part == "summary" ? 280 : part == "notes" ? 110 : 40))
             print("FAILED: took too long")
             exit(1)
         }
@@ -37,6 +37,7 @@ enum SelfCheck {
         if let part {
             switch part {
             case "find": await checkFinding(reader, book, window, number, asked[2])
+            case "summary", "summary-off": await checkSummary(reader, book, window, number, asked[2], isOff: part == "summary-off")
             case "notes", "notes-off": await checkNotes(reader, book, window, number, asked[2], isOff: part == "notes-off")
             default: await checkMarks(reader, book, window, number, asked[2])
             }
