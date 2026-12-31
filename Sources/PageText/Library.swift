@@ -53,6 +53,13 @@ public final class Library {
     public init(path: String = Library.standard, copying old: String? = Library.pdfReader) throws {
         // Opening it here would change it to a version PDF Reader refuses.
         precondition(path != Library.pdfReader, "PDF Reader's own library is only copied")
+        try Library.copyOnce(old, to: path)
+        db = try Database(path: path)
+        try migrate()
+    }
+
+    /// Leaves a file that is there alone, and makes the folder for one that is not.
+    static func copyOnce(_ old: String?, to path: String) throws {
         let files = FileManager.default
         if !files.fileExists(atPath: path) {
             try files.createDirectory(at: URL(fileURLWithPath: path).deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -63,8 +70,6 @@ public final class Library {
                 try files.moveItem(atPath: unfinished, toPath: path)
             }
         }
-        db = try Database(path: path)
-        try migrate()
     }
 
     private func migrate() throws {

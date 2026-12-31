@@ -1,13 +1,13 @@
 # Page Reader
 
-A Mac app for reading books, English and Japanese, with the translation beside the page. A prototype
-in Swift, made to see whether it can take the place of PDF Reader.
+A Mac app for reading books, English and Japanese, with the translation beside the page. It is
+to take the place of PDF Reader.
 
 ```sh
 ./build-app.sh     # .build/Page Reader.app
 swift test         # the library, the number check, telling languages
 swift run -c release Probe columns     # reading and marking a page with two columns
-./check.sh "find 2 60" "marks 2 60" "2 150"        # book ids and pages
+./check.sh kindle "find 2 60" "marks 2 60" "2 150"        # book ids and pages
 ```
 
 The last one works the app as a reader would, with the mouse and the keys, on a copy of the library.
@@ -15,3 +15,12 @@ Leave the Mac alone while it runs.
 
 The library is `~/Library/Application Support/io.github.mczkzk.page-reader/library.db`. The first start
 copies PDF Reader's library there, which is only read. From then on the two go their own ways.
+
+Kindle for Mac is read in a window of its own (`Sources/PageReader/Kindle/`). What it keeps to:
+
+- Only the Kindle window the reader picked in macOS's own chooser is watched, never the whole screen or
+  another app, and never another window than the one picked. The Screen Recording permission is not asked for.
+- Pictures and the English are not saved, only translations, found again by a fingerprint of their paragraph.
+- Reading and translating happen on this Mac.
+- The reader can stop it at any time, and it ends when Kindle or the translation is closed.
+- If Kindle ever hides its pages from this, that is not to be worked around.

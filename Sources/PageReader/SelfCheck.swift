@@ -8,10 +8,11 @@ import ScreenCaptureKit
 /// saves a picture of the window. Only with `LIBRARY` set, so the reader's own place is not moved.
 @MainActor
 enum SelfCheck {
-    static func runIfAsked(_ reader: Reader) async {
+    static func runIfAsked(_ reader: Reader, _ kindle: Kindle) async {
         var asked = (ProcessInfo.processInfo.environment["CHECK"] ?? "").split(separator: " ").map(String.init)
         // Whatever happens, what was found so far is written.
         setlinebuf(stdout)
+        if asked.first == "kindle", asked.count == 2 { return await checkKindle(kindle, asked[1]) }
         let part = asked.count == 4 ? asked.removeFirst() : nil
         guard asked.count == 3, let number = Int(asked[1]) else { return }
         guard ProcessInfo.processInfo.environment["LIBRARY"] != nil else { print("FAILED: set LIBRARY"); exit(1) }
@@ -129,11 +130,11 @@ enum SelfCheck {
     }
 
 
-    private static func move(to point: CGPoint, _ window: NSWindow) -> NSEvent {
+    static func move(to point: CGPoint, _ window: NSWindow) -> NSEvent {
         NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
     }
 
-    private static func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+    static func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
         (view as? T) ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first
     }
 }
@@ -141,15 +142,8 @@ enum SelfCheck {
 extension PointedTextView {
     /// The middle of the first letters of every sentence.
     func places() -> [(Sentence, CGPoint)] {
-        sentenceRanges.compactMap { sentence, range in
-            guard let layoutManager, let textContainer, range.length > 0 else { return nil }
-            let box = layoutManager.boundingRect(forGlyphRange: layoutManager.glyphRange(forCharacterRange: NSRange(location: range.location, length: 1), actualCharacterRange: nil), in: textContainer)
-            return (sentence, CGPoint(x: box.midX + textContainerOrigin.x, y: box.midY + textContainerOrigin.y))
-        }
+        sentenceRanges.compactMap { sentence, range in range.length > 0 ? place(ofLetterAt: range.location).map { (sentence, $0) } : nil }
     }
 
-    func isMarked(_ sentence: Sentence) -> Bool {
-        guard let range = sentenceRanges.first(where: { $0.sentence == sentence })?.range else { return false }
-        return layoutManager?.temporaryAttribute(.backgroundColor, atCharacterIndex: range.location, effectiveRange: nil) != nil
-    }
+    func isMarked(_ sentence: Sentence) -> Bool { sentenceRanges.first { $0.sentence == sentence }.map { isMarked($0.range) } ?? false }
 }

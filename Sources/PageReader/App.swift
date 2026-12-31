@@ -5,14 +5,16 @@ import UniformTypeIdentifiers
 @main
 struct PageReaderApp: App {
     @State private var reader = Reader()
+    @State private var kindle = Kindle()
 
     var body: some Scene {
         Window("Page Reader", id: "main") {
             ReaderWindow(reader: reader)
-                .task { await SelfCheck.runIfAsked(reader) }
+                .task { await SelfCheck.runIfAsked(reader, kindle) }
         }
         .defaultSize(width: 1280, height: 860)
         .commands {
+            CommandGroup(after: .newItem) { KindleButton().keyboardShortcut("k", modifiers: [.command, .shift]) }
             CommandGroup(replacing: .undoRedo) {
                 Button("取り消す") { undo(redo: false) }.keyboardShortcut("z")
                 Button("やり直す") { undo(redo: true) }.keyboardShortcut("z", modifiers: [.command, .shift])
@@ -43,6 +45,12 @@ struct PageReaderApp: App {
                 Divider()
             }
         }
+
+        Window("Kindle の翻訳", id: "kindle") { KindleWindow(kindle: kindle) }
+            .defaultSize(width: 440, height: 820)
+            // Only when asked for: it is of no use without Kindle.
+            .defaultLaunchBehavior(.suppressed)
+            .restorationBehavior(.disabled)
     }
 
     /// While writing in a note, the writing is what is undone.
@@ -123,7 +131,13 @@ struct ReaderWindow: View {
                     .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 10).padding(.bottom, 6)
             }
             .safeAreaInset(edge: .bottom) {
-                if reader.side == .books { Button("PDF を追加…", systemImage: "plus") { adding = true }.buttonStyle(.borderless).padding(8) }
+                if reader.side == .books {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button("PDF を追加…", systemImage: "plus") { adding = true }
+                        KindleButton()
+                    }
+                    .buttonStyle(.borderless).padding(8)
+                }
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 240)
         } detail: {
