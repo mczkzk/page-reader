@@ -2,8 +2,6 @@ import PageText
 import PDFKit
 import SwiftUI
 
-let markColor = NSColor.systemYellow.withAlphaComponent(0.45)
-
 /// The pages of the book. PDFKit brings scrolling, zooming, selecting and copying.
 struct BookView: NSViewRepresentable {
     let reader: Reader
@@ -13,7 +11,7 @@ struct BookView: NSViewRepresentable {
         view.reader = reader
         // Has to be there before the document, or pages already laid out get no layer.
         view.pageOverlayViewProvider = view
-        view.displayMode = .singlePageContinuous
+        view.displaysAsBook = true
         view.autoScales = true
         view.minScaleFactor = 0.25 * printedSize
         view.maxScaleFactor = 5 * printedSize
@@ -24,6 +22,8 @@ struct BookView: NSViewRepresentable {
     func updateNSView(_ view: PointedPDFView, context: Context) {
         if view.document !== reader.document { view.open(reader.document, at: reader.beginning) }
         view.mark(reader.pointedAt)
+        view.show(reader.marks.all)
+        view.tool = reader.marks.tool
     }
 }
 
@@ -45,18 +45,40 @@ final class PointedPDFView: PDFView {
     func open(_ document: PDFDocument?, at position: Library.Position?) {
         layers = [:]
         beginning = .some(position)
+        displayMode = mode(position?.arrangement ?? .continuous)
         self.document = document
         needsLayout = true
-        guard let clip = documentView?.enclosingScrollView?.contentView else { return }
-        clip.postsBoundsChangedNotifications = true
+        watch()
+    }
+
+    private func watch() {
         let center = NotificationCenter.default
         center.removeObserver(self)
-        center.addObserver(self, selector: #selector(pagesMoved), name: NSView.boundsDidChangeNotification, object: clip)
         center.addObserver(self, selector: #selector(pagesMoved), name: .PDFViewScaleChanged, object: self)
+        center.addObserver(self, selector: #selector(pagesMoved), name: .PDFViewPageChanged, object: self)
+        // PDFKit makes another one for another arrangement.
+        guard let clip = documentView?.enclosingScrollView?.contentView else { return }
+        clip.postsBoundsChangedNotifications = true
+        center.addObserver(self, selector: #selector(pagesMoved), name: NSView.boundsDidChangeNotification, object: clip)
+    }
+
+    /// The place to go back to once the pages are laid out for another size of the window, which
+    /// changes their scale when they fit it.
+    private var resizing: Library.Position?
+
+    override func setFrameSize(_ size: NSSize) {
+        if size != frame.size, resizing == nil { resizing = position }
+        super.setFrameSize(size)
+        needsLayout = true
     }
 
     override func layout() {
         super.layout()
+        if let place = resizing {
+            scroll(to: place)
+            resizing = nil
+            pagesMoved()
+        }
         guard let position = beginning, document != nil, bounds.width > 50 else { return }
         // Once the first layout is over; PDFKit goes to the first page at its end.
         DispatchQueue.main.async { [self] in
@@ -68,30 +90,40 @@ final class PointedPDFView: PDFView {
     }
 
     @objc private func pagesMoved() {
-        guard beginning == nil, let reader, document === reader.document else { return }
+        guard beginning == nil, resizing == nil, let reader, let document, document === reader.document else { return }
         reader.percent = Int((scaleFactor / printedSize * 100).rounded())
-        if let page = page(for: readingLine, nearest: true) { reader.show(page) }
+        if let page = pageBeingRead {
+            let number = document.index(for: page) + 1
+            reader.show((displayMode == .twoUp ? spread(of: number, pageCount: document.pageCount) : [number]).compactMap { document.page(at: $0 - 1) })
+        }
         reader.moved()
     }
 
+    private var pageBeingRead: PDFPage? { displayMode == .singlePageContinuous ? page(for: readingLine, nearest: true) : currentPage }
+
     var position: Library.Position? {
         get {
-            guard beginning == nil, let document, let page = page(for: readingLine, nearest: true) else { return nil }
+            guard beginning == nil, let document, let page = pageBeingRead else { return nil }
             let box = page.bounds(for: displayBox)
             return .init(page: document.index(for: page) + 1, scroll: min(max((box.maxY - convert(readingLine, to: page).y) / box.height, 0), 1),
-                         zoom: scaleFactor / printedSize, fitsWidth: autoScales)
+                         zoom: scaleFactor / printedSize, fits: autoScales, arrangement: arrangement)
         }
         set {
             guard let position = newValue else { return }
-            if position.fitsWidth { autoScales = true } else { scaleFactor = position.zoom * printedSize }
+            if position.fits { autoScales = true } else { scaleFactor = position.zoom * printedSize }
             scroll(to: position)
         }
     }
 
     private func scroll(to position: Library.Position) {
-        guard let document, let page = document.page(at: min(position.page, document.pageCount) - 1),
-              let pages = documentView, let scroll = pages.enclosingScrollView else { return }
+        guard let document, let page = document.page(at: min(position.page, document.pageCount) - 1) else { return }
         layoutDocumentView()
+        // Only the pages shown have a place when they are turned one by one.
+        if displayMode != .singlePageContinuous {
+            go(to: page)
+            layoutDocumentView()
+        }
+        guard let pages = documentView, let scroll = pages.enclosingScrollView else { return }
         let box = page.bounds(for: displayBox)
         let wanted = pages.convert(convert(CGPoint(x: box.midX, y: box.maxY - position.scroll * box.height), from: page), from: self)
         let now = pages.convert(readingLine, from: self)
@@ -100,6 +132,40 @@ final class PointedPDFView: PDFView {
         scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(CGRect(origin: origin, size: scroll.contentView.bounds.size)).origin)
         scroll.reflectScrolledClipView(scroll.contentView)
     }
+
+    // MARK: Pages
+
+    private var arrangement: Library.Arrangement { displayMode == .twoUp ? .spread : displayMode == .singlePage ? .single : .continuous }
+    private func mode(_ arrangement: Library.Arrangement) -> PDFDisplayMode { [.continuous: .singlePageContinuous, .single: .singlePage, .spread: .twoUp][arrangement]! }
+
+    func arrange(_ arrangement: Library.Arrangement) {
+        guard var position, displayMode != mode(arrangement) else { return }
+        // What was at the reading line may be out of sight in the other arrangement, and the page
+        // is what matters: from its top, and as large as it fits.
+        if arrangement != .continuous { (position.scroll, position.fits) = (0, true) }
+        displayMode = mode(arrangement)
+        watch()
+        self.position = position
+        pagesMoved()
+    }
+
+    /// `top`: how far down the page, in page points.
+    func go(to number: Int, top: Double = 0) {
+        guard var position, let document, let page = document.page(at: number - 1) else { return }
+        position.page = number
+        position.scroll = top / page.bounds(for: displayBox).height
+        scroll(to: position)
+        pagesMoved()
+    }
+
+    func turn(by step: Int) {
+        guard let document, let position else { return }
+        let shown = displayMode == .twoUp ? spread(of: position.page, pageCount: document.pageCount) : [position.page]
+        let next = step > 0 ? shown.last! + 1 : shown[0] - 1
+        if (1...document.pageCount).contains(next) { go(to: next) }
+    }
+
+    var turnsPages: Bool { displayMode != .singlePageContinuous }
 
     /// Keeps the same words at the reading line.
     private func zoom(_ change: () -> Void) {
@@ -158,18 +224,194 @@ final class PointedPDFView: PDFView {
         guard sentence != marked else { return }
         marked = sentence
         for layer in layers.values { layer.boxes = [] }
-        guard let sentence, let content = reader?.content else { return }
-        layer(for: content.page).boxes = content.places.first { $0.sentence == sentence }?.boxes ?? []
+        guard let sentence, let page = document?.page(at: sentence.page - 1) else { return }
+        layer(for: page).boxes = reader?.content?.places.first { $0.sentence == sentence }?.boxes ?? []
     }
 
-    private var layers: [ObjectIdentifier: MarkLayer] = [:]
+    // MARK: Marks
 
-    func layer(for page: PDFPage) -> MarkLayer {
+    private var layers: [ObjectIdentifier: PageLayer] = [:]
+    private var marks: [Mark] = []
+
+    func layer(for page: PDFPage) -> PageLayer {
         if let layer = layers[ObjectIdentifier(page)] { return layer }
-        let layer = MarkLayer()
-        layer.origin = page.bounds(for: displayBox).origin
+        let layer = PageLayer(page: page.bounds(for: displayBox))
+        layer.marks = marks(on: page)
         layers[ObjectIdentifier(page)] = layer
         return layer
+    }
+
+    private func marks(on page: PDFPage) -> [Mark] {
+        let number = number(of: page)
+        return marks.filter { $0.page == number }
+    }
+
+    private func number(of page: PDFPage) -> Int { (document?.index(for: page) ?? -1) + 1 }
+
+    func show(_ marks: [Mark]) {
+        guard marks != self.marks, let document else { return }
+        self.marks = marks
+        for index in 0..<document.pageCount {
+            if let page = document.page(at: index), let layer = layers[ObjectIdentifier(page)] { layer.marks = self.marks(on: page) }
+        }
+    }
+
+    var tool = Tool.select {
+        didSet {
+            guard tool != oldValue else { return }
+            stroke = nil
+            if tool != .highlight, tool != .select { clearSelection() }
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+    private var stroke: (page: PDFPage, mark: Mark)?
+    private var pressedAt: CGPoint?
+    private var editor: (popover: NSPopover, draft: Draft)?
+    private var editorClosed = 0.0
+
+    /// Where a point of the window is on its page, from the top left as marks count.
+    private func place(_ event: NSEvent, on wanted: PDFPage? = nil) -> (page: PDFPage, point: CGPoint)? {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let page = wanted ?? page(for: point, nearest: false) else { return nil }
+        let there = convert(point, to: page), box = page.bounds(for: displayBox)
+        return (page, CGPoint(x: there.x - box.minX, y: box.maxY - there.y))
+    }
+
+    // Pen, note and eraser take the mouse themselves; PDFKit would select words with it.
+    private var takesMouse: Bool { [.pen, .note, .eraser].contains(tool) }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard takesMouse, let hit, !(hit is NSScroller) else { return hit }
+        return self
+    }
+
+    override func setCursorFor(_ area: PDFAreaOfInterest) {
+        if takesMouse { (tool == .eraser ? NSCursor.disappearingItem : .crosshair).set() } else { super.setCursorFor(area) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        pressedAt = event.locationInWindow
+        guard takesMouse else { return super.mouseDown(with: event) }
+        window?.makeFirstResponder(self)
+        guard let reader, let (page, point) = place(event) else { return }
+        switch tool {
+        case .pen:
+            stroke = (page, Mark(page: number(of: page), color: reader.marks.color, shape: .ink([point], width: 2)))
+            layer(for: page).stroke = stroke?.mark
+        case .eraser: erase(at: point, on: page)
+        case .note:
+            // The click that closes an open note does not also place another.
+            guard event.timestamp - editorClosed > 0.3 else { return }
+            if let note = marks(on: page).last(where: { $0.isNote && $0.touches(point, slack: 0) }) { return edit(note) }
+            let half = Mark.noteSize / 2
+            if let note = reader.marks.add(Mark(page: number(of: page), color: reader.marks.color, shape: .note(CGPoint(x: point.x - half, y: point.y - half)), text: "")) { edit(note) }
+        case .select, .highlight: break
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard takesMouse else { return super.mouseDragged(with: event) }
+        if tool == .eraser, let (page, point) = place(event) { erase(at: point, on: page) }
+        // A stroke stays on the page it began on.
+        guard let (page, mark) = stroke, case .ink(var points, let width) = mark.shape, let (_, point) = place(event, on: page), let last = points.last else { return }
+        // Points too close to the last one add size without changing the line.
+        guard hypot(point.x - last.x, point.y - last.y) >= 0.75 else { return }
+        points.append(point)
+        stroke?.mark.shape = .ink(points, width: width)
+        layer(for: page).stroke = stroke?.mark
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if let (page, mark) = stroke {
+            stroke = nil
+            layer(for: page).stroke = nil
+            reader?.marks.add(mark)
+        }
+        guard !takesMouse else { return }
+        super.mouseUp(with: event)
+        released(event)
+    }
+
+    /// After a drag over words, or a click.
+    private func released(_ event: NSEvent) {
+        let selected = currentSelection?.string?.isEmpty == false
+        if tool == .highlight, selected { return highlightSelection() }
+        guard !selected, let pressedAt, hypot(pressedAt.x - event.locationInWindow.x, pressedAt.y - event.locationInWindow.y) < 3, let (page, point) = place(event) else { return }
+        // Notes lie on top.
+        let hit = marks(on: page).filter { $0.touches(point, slack: 3 / scaleFactor) }
+        if let mark = hit.last(where: \.isNote) ?? hit.last { edit(mark) }
+    }
+
+    private func highlightSelection() {
+        guard let reader, let selection = currentSelection else { return }
+        for page in selection.pages {
+            let box = page.bounds(for: displayBox)
+            var boxes: [CGRect] = [], words: [String] = []
+            for line in selection.selectionsByLine() where line.pages.contains(page) {
+                let there = line.bounds(for: page)
+                guard !there.isEmpty else { continue }
+                boxes.append(CGRect(x: there.minX - box.minX, y: box.maxY - there.maxY, width: there.width, height: there.height))
+                words.append(line.string ?? "")
+            }
+            if !boxes.isEmpty { reader.marks.add(Mark(page: number(of: page), color: reader.marks.color, shape: .highlight(boxes, comment: nil), text: joined(words.joined(separator: "\n")))) }
+        }
+        clearSelection()
+    }
+
+    private func erase(at point: CGPoint, on page: PDFPage) {
+        guard let reader else { return }
+        for mark in reader.marks.all where mark.page == number(of: page) && mark.touches(point, slack: 6 / scaleFactor) { reader.marks.remove(mark) }
+    }
+
+    /// Opens a small window at the mark, to write in it, change its color or delete it.
+    private func edit(_ mark: Mark) {
+        closeEditor()
+        guard let page = document?.page(at: mark.page - 1) else { return }
+        let place: CGRect
+        switch mark.shape {
+        case .highlight(let boxes, _): place = boxes.last ?? .zero
+        case .note(let corner): place = CGRect(origin: corner, size: CGSize(width: Mark.noteSize, height: Mark.noteSize))
+        case .ink(let points, _): place = points.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: CGSize(width: 1, height: 1))) }
+        }
+        let box = page.bounds(for: displayBox), draft = Draft(mark), popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = false
+        popover.delegate = self
+        popover.contentViewController = NSHostingController(rootView: MarkEditor(draft: draft, remove: { [weak self] in
+            self?.editor = nil
+            popover.close()
+            self?.reader?.marks.remove(mark)
+        }, close: { [weak self] in self?.closeEditor() }))
+        editor = (popover, draft)
+        let shown = convert(CGRect(x: place.minX + box.minX, y: box.maxY - place.maxY, width: place.width, height: place.height), from: page)
+        popover.show(relativeTo: shown.intersection(bounds).isEmpty ? CGRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1) : shown.intersection(bounds), of: self, preferredEdge: isFlipped ? .maxY : .minY)
+    }
+
+    /// Saves what was written.
+    func closeEditor() {
+        guard let (popover, draft) = editor else { return }
+        editor = nil
+        editorClosed = ProcessInfo.processInfo.systemUptime
+        popover.close()
+        // A note left empty is taken away, so a stray click leaves nothing behind.
+        if draft.mark.isNote, draft.result.text?.isEmpty != false {
+            if draft.mark.text?.isEmpty != false { reader?.marks.forget(draft.mark) } else { reader?.marks.remove(draft.mark) }
+        } else {
+            reader?.marks.change(draft.result)
+        }
+    }
+
+    var openDraft: Draft? { editor?.draft }
+}
+
+extension Mark {
+    var isNote: Bool { if case .note = shape { true } else { false } }
+}
+
+extension PointedPDFView: NSPopoverDelegate {
+    func popoverDidClose(_ notification: Notification) {
+        if notification.object as? NSPopover === editor?.popover { closeEditor() }
     }
 }
 
@@ -179,19 +421,4 @@ extension PointedPDFView: PDFPageOverlayViewProvider {
     func pdfView(_ pdfView: PDFView, willEndDisplayingOverlayView overlayView: NSView, for page: PDFPage) {
         layers[ObjectIdentifier(page)] = nil
     }
-}
-
-/// Lies over one page and shows the mark, without the page itself being drawn again.
-final class MarkLayer: NSView {
-    /// In page points, as PDFKit gives them.
-    var boxes: [CGRect] = [] { didSet { if boxes != oldValue { needsDisplay = true } } }
-    var origin = CGPoint.zero
-
-    override func draw(_ dirtyRect: NSRect) {
-        markColor.setFill()
-        for box in boxes { NSBezierPath(roundedRect: box.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -1, dy: 0), xRadius: 2, yRadius: 2).fill() }
-    }
-
-    // The page below takes the clicks.
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

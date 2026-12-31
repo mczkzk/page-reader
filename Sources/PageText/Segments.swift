@@ -3,6 +3,8 @@ import PDFKit
 
 /// A sentence, as a range of the page's text (`PDFPage.string`).
 public struct Sentence: Hashable, Sendable {
+    /// Counted from 1.
+    public let page: Int
     public let range: NSRange
     /// The words on one line, without the line breaks of the page.
     public let text: String
@@ -41,6 +43,7 @@ public func lines(of page: PDFPage) -> [Line] {
 /// column), or an item of a list begins.
 public func segments(of page: PDFPage) -> [Paragraph] {
     guard let text = page.string as NSString? else { return [] }
+    let number = (page.document?.index(for: page) ?? 0) + 1
     var paragraphs: [[Line]] = []
     for line in lines(of: page) {
         if let paragraph = paragraphs.last, let previous = paragraph.last {
@@ -60,7 +63,7 @@ public func segments(of page: PDFPage) -> [Paragraph] {
     }
     return paragraphs.map { lines in
         let start = lines[0].range.location
-        return Paragraph(sentences: splitSentences(text, in: NSRange(location: start, length: NSMaxRange(lines.last!.range) - start)))
+        return Paragraph(sentences: splitSentences(text, in: NSRange(location: start, length: NSMaxRange(lines.last!.range) - start), page: number))
     }
 }
 
@@ -89,7 +92,7 @@ private let abbreviations = #"(?:\b(?:e\.g|i\.e|etc|vs|Mr|Mrs|Ms|Dr|Prof|Fig|Eq|
 // space, and the next one starts with a capital, digit or opening quote.
 private let boundary = try! NSRegularExpression(pattern: #"[.!?。！？]["'”’)\]]?(?=\s+["'“‘(\[]?[A-Z0-9])|[。！？]"#)
 
-func splitSentences(_ text: NSString, in whole: NSRange) -> [Sentence] {
+func splitSentences(_ text: NSString, in whole: NSRange, page: Int) -> [Sentence] {
     var sentences: [Sentence] = []
     var start = whole.location
     func push(to end: Int) {
@@ -97,7 +100,7 @@ func splitSentences(_ text: NSString, in whole: NSRange) -> [Sentence] {
         let space = CharacterSet.whitespacesAndNewlines
         while range.length > 0, let c = Unicode.Scalar(text.character(at: range.location)), space.contains(c) { range.location += 1; range.length -= 1 }
         while range.length > 0, let c = Unicode.Scalar(text.character(at: NSMaxRange(range) - 1)), space.contains(c) { range.length -= 1 }
-        if range.length > 0 { sentences.append(Sentence(range: range, text: joined(text.substring(with: range)))) }
+        if range.length > 0 { sentences.append(Sentence(page: page, range: range, text: joined(text.substring(with: range)))) }
         start = end
     }
     for match in boundary.matches(in: text as String, range: whole) {
@@ -112,9 +115,16 @@ func splitSentences(_ text: NSString, in whole: NSRange) -> [Sentence] {
 }
 
 /// Puts the lines of a sentence together. Japanese has no spaces between words, so none is added there.
-func joined(_ text: String) -> String {
+public func joined(_ text: String) -> String {
     let japanese = #"[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]"#
     return text
         .replacingOccurrences(of: "(?<=\(japanese))\\s*\\R\\s*(?=\(japanese))", with: "", options: .regularExpression)
         .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+}
+
+/// The pages shown together as an open book: the cover alone, then 2 and 3, 4 and 5, and so on.
+public func spread(of page: Int, pageCount: Int) -> [Int] {
+    if page <= 1 { return [1] }
+    let left = page - page % 2
+    return left < pageCount ? [left, left + 1] : [left]
 }

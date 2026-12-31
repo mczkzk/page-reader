@@ -7,13 +7,15 @@ import PDFKit
 /// and the sentence pointed at on either side.
 @MainActor @Observable
 final class Reader {
+    /// The page being read, or both pages of the open book.
     struct PageContent {
-        let page: PDFPage
+        let pages: [PDFPage]
+        /// The number of the first one.
         let number: Int
         let paragraphs: [Paragraph]
         /// Where each sentence is drawn, in the order of the page.
         let places: [(sentence: Sentence, boxes: [CGRect])]
-        /// In Japanese already, so there is nothing to translate.
+        /// All in Japanese already, so there is nothing to translate.
         let isJapanese: Bool
     }
 
@@ -25,6 +27,8 @@ final class Reader {
     private(set) var isTranslating = false
     var problem: String?
     var pointedAt: Sentence?
+    let marks = Marks()
+    private(set) var arrangement = Library.Arrangement.continuous
     /// What the pages show now, as a percentage of the printed size.
     var percent = 100
     /// Where to begin when the pages come up.
@@ -42,7 +46,10 @@ final class Reader {
             books = try library!.books()
         }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.savePosition() }
+            MainActor.assumeIsolated {
+                self?.view?.closeEditor()
+                self?.savePosition()
+            }
         }
         // Back to the book that was read last.
         if let last = books.first, last.progress != nil, FileManager.default.fileExists(atPath: last.path) { open(last) }
@@ -95,12 +102,16 @@ final class Reader {
         if book.pageCount == 0 || book.language == nil { describe(book, opened) }
         if book.cover == nil { drawCover(book, opened) }
         keepFingerprint(book)
+        if let library { marks.open(book.id, in: library) }
+        arrangement = beginning?.arrangement ?? .continuous
         document = opened
     }
 
     private func close() {
+        view?.closeEditor()
         savePosition()
         work?.cancel()
+        marks.close()
         (book, document, content, beginning, pointedAt) = (nil, nil, nil, nil, nil)
         translations = [:]
         isTranslating = false
@@ -159,29 +170,42 @@ final class Reader {
 
     // MARK: Translation
 
-    func show(_ page: PDFPage) {
-        guard page !== content?.page, let book, let document else { return }
+    func show(_ pages: [PDFPage]) {
+        guard let first = pages.first, let book, let document, pages != content?.pages else { return }
         work?.cancel()
         pointedAt = nil
-        let paragraphs = segments(of: page)
-        let content = PageContent(page: page, number: document.index(for: page) + 1, paragraphs: paragraphs,
-                                  places: paragraphs.flatMap(\.sentences).map { ($0, boxes(of: $0.range, on: page)) },
-                                  isJapanese: book.language == .japanese || isJapanese(page.string ?? ""))
+        // A Japanese page of an English book is left out.
+        let read = book.language == .japanese ? [] : pages.filter { !isJapanese($0.string ?? "") }
+        let paragraphs = (read.isEmpty ? pages : read).flatMap(segments(of:))
+        let content = PageContent(pages: pages, number: document.index(for: first) + 1, paragraphs: paragraphs,
+                                  places: paragraphs.flatMap(\.sentences).map { sentence in (sentence, document.page(at: sentence.page - 1).map { boxes(of: sentence.range, on: $0) } ?? []) },
+                                  isJapanese: read.isEmpty)
         self.content = content
         translations = [:]
         if !content.isJapanese {
             attempt {
-                let saved = try library?.translations(of: book.id, page: content.number) ?? [:]
-                for (sentence, _) in content.places { translations[sentence] = saved[sentenceKey(sentence.text)]?.text }
+                for (page, places) in Dictionary(grouping: content.places, by: \.sentence.page) {
+                    let saved = try library?.translations(of: book.id, page: page) ?? [:]
+                    for (sentence, _) in places { translations[sentence] = saved[sentenceKey(sentence.text)]?.text }
+                }
             }
         }
         translate(content, of: book)
     }
 
+    func arrange(_ arrangement: Library.Arrangement) {
+        guard arrangement != self.arrangement else { return }
+        self.arrangement = arrangement
+        view?.arrange(arrangement)
+    }
+
+    /// Goes to a place in the book.
+    func go(to page: Int, top: Double = 0) { view?.go(to: page, top: top) }
+
     func translateAgain() {
         guard let content, let book else { return }
         work?.cancel()
-        attempt { try library?.forgetTranslations(of: book.id, page: content.number) }
+        attempt { for page in Set(content.places.map(\.sentence.page)) { try library?.forgetTranslations(of: book.id, page: page) } }
         translations = [:]
         translate(content, of: book)
     }
@@ -200,7 +224,7 @@ final class Reader {
                     // Kept even when the page was turned meanwhile: the work is done. Not when
                     // the book is gone, or was removed.
                     if books.contains(where: { $0.id == book.id }) {
-                        attempt { try library?.save(.init(text: translation, model: "macOS"), of: sentence.text, in: book.id, page: content.number) }
+                        attempt { try library?.save(.init(text: translation, model: "macOS"), of: sentence.text, in: book.id, page: sentence.page) }
                     }
                     if Task.isCancelled { return }
                     translations[sentence] = translation
@@ -215,9 +239,10 @@ final class Reader {
     }
 
     func sentence(at point: CGPoint, on page: PDFPage) -> Sentence? {
-        guard let content, content.page === page else { return nil }
+        guard let content, let document, content.pages.contains(page) else { return nil }
+        let number = document.index(for: page) + 1
         // A little taller than the letters, so the mark does not flicker between two lines.
-        return content.places.first { $0.boxes.contains { $0.insetBy(dx: -1, dy: -2).contains(point) } }?.sentence
+        return content.places.first { $0.sentence.page == number && $0.boxes.contains { $0.insetBy(dx: -1, dy: -2).contains(point) } }?.sentence
     }
 
     private func attempt(_ work: () throws -> Void) {

@@ -1,4 +1,5 @@
 import PageText
+import PDFKit
 import SwiftUI
 
 /// The translation of the page, flowing in paragraphs, with every sentence able to be pointed at.
@@ -30,12 +31,12 @@ struct TranslationView: NSViewRepresentable {
 final class PointedTextView: NSTextView {
     weak var reader: Reader?
     private(set) var sentenceRanges: [(sentence: Sentence, range: NSRange)] = []
-    private var shownPage: ObjectIdentifier?
+    private var shownPage: [PDFPage]?
     private var shown: [Sentence: String] = [:]
     private var marked: Sentence?
 
     func show(_ content: Reader.PageContent?, _ translations: [Sentence: String]) {
-        let page = content.map { ObjectIdentifier($0.page) }
+        let page = content?.pages
         guard page != shownPage || translations != shown else { return }
         let turned = page != shownPage
         shownPage = page

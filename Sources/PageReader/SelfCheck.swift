@@ -9,7 +9,11 @@ import ScreenCaptureKit
 @MainActor
 enum SelfCheck {
     static func runIfAsked(_ reader: Reader) async {
-        let asked = (ProcessInfo.processInfo.environment["CHECK"] ?? "").split(separator: " ").map(String.init)
+        var asked = (ProcessInfo.processInfo.environment["CHECK"] ?? "").split(separator: " ").map(String.init)
+        // Whatever happens, what was found so far is written.
+        setlinebuf(stdout)
+        let marksOnly = asked.first == "marks"
+        if marksOnly { asked.removeFirst() }
         guard asked.count == 3, let number = Int(asked[1]) else { return }
         guard ProcessInfo.processInfo.environment["LIBRARY"] != nil else { print("FAILED: set LIBRARY"); exit(1) }
         try? await Task.sleep(for: .seconds(1))
@@ -25,12 +29,20 @@ enum SelfCheck {
         guard let window = NSApp.windows.first(where: { $0.contentView.flatMap { find(PointedPDFView.self, in: $0) } != nil }),
               let book = find(PointedPDFView.self, in: window.contentView!),
               let page = reader.document?.page(at: number - 1) else { print("FAILED: no window"); exit(1) }
+        NSApp.activate()
+        print("opened as it was left: \(reader.arrangement)")
+        reader.arrange(.continuous)
+        try? await Task.sleep(for: .milliseconds(500))
         window.makeKeyAndOrderFront(nil)
+        if marksOnly {
+            await checkMarks(reader, book, window, number, asked[2])
+            return NSApp.terminate(nil)
+        }
         let start = Date()
-        book.position = .init(page: number, scroll: 0.1, zoom: 1, fitsWidth: true)
+        book.position = .init(page: number, scroll: 0.1, zoom: 1, fits: true)
         try? await Task.sleep(for: .milliseconds(20))
         print("saved before: \(reader.translations.count) of \(reader.content?.places.count ?? 0) translations")
-        while reader.content?.page !== page || reader.isTranslating {
+        while reader.content?.pages != [page] || reader.isTranslating {
             if Date().timeIntervalSince(start) > 30 { print("not everything was translated:", reader.translations.count, reader.problem ?? ""); break }
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -65,7 +77,7 @@ enum SelfCheck {
         // Where the mark really is on the window, against where the page says the words are.
         let layer = book.layer(for: page)
         let marked = zip(layer.boxes, middle.boxes).allSatisfy { mine, wanted in
-            let drawn = layer.convert(mine.offsetBy(dx: -layer.origin.x, dy: -layer.origin.y), to: book), right = book.convert(wanted, from: page)
+            let drawn = layer.convert(mine.offsetBy(dx: -layer.page.minX, dy: -layer.page.minY), to: book), right = book.convert(wanted, from: page)
             return abs(drawn.minX - right.minX) < 1 && abs(drawn.minY - right.minY) < 1 && abs(drawn.width - right.width) < 1
         }
         print("marked: page", layer.window != nil && !layer.boxes.isEmpty && marked, "translation", words?.isMarked(middle.sentence) ?? true)
@@ -74,7 +86,7 @@ enum SelfCheck {
     }
 
     /// What is really on the screen. A program may always see its own windows.
-    private static func picture(of window: NSWindow, to path: String) async {
+    static func picture(of window: NSWindow, to path: String) async {
         do {
             guard let own = try await SCShareableContent.currentProcess.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else { return print("FAILED: no picture") }
             let settings = SCStreamConfiguration()
@@ -85,20 +97,20 @@ enum SelfCheck {
         } catch { print("FAILED: no picture:", error.localizedDescription) }
     }
 
-    private static func describe(_ position: Library.Position?) -> String {
-        position.map { String(format: "page %d %.3f at %.0f%%%@", $0.page, $0.scroll, $0.zoom * 100, $0.fitsWidth ? " (fits)" : "") } ?? "nowhere"
+    static func describe(_ position: Library.Position?) -> String {
+        position.map { String(format: "page %d %.3f at %.0f%%%@", $0.page, $0.scroll, $0.zoom * 100, $0.fits ? " (fits)" : "") } ?? "nowhere"
     }
 
     private static func checkPosition(_ reader: Reader, _ view: PointedPDFView, _ wanted: Library.Book, _ number: Int) async {
         func near(_ a: Library.Position?, _ b: Library.Position?, zoom: Bool = true) -> Bool {
             guard let a, let b else { return false }
-            return a.page == b.page && abs(a.scroll - b.scroll) < 0.005 && (!zoom || abs(a.zoom - b.zoom) < 0.01 && a.fitsWidth == b.fitsWidth)
+            return a.page == b.page && abs(a.scroll - b.scroll) < 0.005 && (!zoom || abs(a.zoom - b.zoom) < 0.01 && a.fits == b.fits)
         }
         func key(_ character: String) {
             let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: view.window!.windowNumber, context: nil, characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: 0)!
             NSApp.sendEvent(event)
         }
-        view.position = .init(page: number, scroll: 0.4, zoom: 1, fitsWidth: true)
+        view.position = .init(page: number, scroll: 0.4, zoom: 1, fits: true)
         let start = view.position
         var steps: [String] = []
         for press in ["=", ";", "+", "-", "0", "9"] {

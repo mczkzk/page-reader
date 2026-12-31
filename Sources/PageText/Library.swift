@@ -19,15 +19,20 @@ public final class Library {
         public var fileName: String { URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent }
     }
 
+    /// How the pages are laid out. `spread` is two side by side, like an open book.
+    public enum Arrangement: String, CaseIterable, Sendable { case continuous, single, spread }
+
     public struct Position: Equatable, Sendable {
         public var page: Int
         /// Where the reading line is on the page, from 0 (top) to 1 (bottom).
         public var scroll: Double
         /// 1 is the printed size.
         public var zoom: Double
-        public var fitsWidth: Bool
-        public init(page: Int, scroll: Double, zoom: Double, fitsWidth: Bool) {
-            (self.page, self.scroll, self.zoom, self.fitsWidth) = (page, scroll, zoom, fitsWidth)
+        /// As large as the window allows, whatever `zoom` was then.
+        public var fits: Bool
+        public var arrangement: Arrangement
+        public init(page: Int, scroll: Double, zoom: Double, fits: Bool, arrangement: Arrangement = .continuous) {
+            (self.page, self.scroll, self.zoom, self.fits, self.arrangement) = (page, scroll, zoom, fits, arrangement)
         }
     }
 
@@ -42,7 +47,7 @@ public final class Library {
     /// `LIBRARY` lets a check work on a library of its own.
     public static var standard: String { ProcessInfo.processInfo.environment["LIBRARY"] ?? support + "io.github.mczkzk.page-reader/library.db" }
 
-    private let db: Database
+    let db: Database
 
     /// Opens the library at `path`. If there is none yet, it is made from the one at `old`, or empty.
     public init(path: String = Library.standard, copying old: String? = Library.pdfReader) throws {
@@ -153,8 +158,8 @@ public final class Library {
     }
 
     public func position(in book: Int) throws -> Position? {
-        try db.rows("SELECT current_page, scroll_position, zoom_level, zoom_fit FROM reading_progress WHERE document_id = ?", book).first.map {
-            Position(page: Int($0[0]!)!, scroll: Double($0[1]!)!, zoom: Double($0[2]!)!, fitsWidth: $0[3] != nil)
+        try db.rows("SELECT current_page, scroll_position, zoom_level, zoom_fit, display_mode FROM reading_progress WHERE document_id = ?", book).first.map {
+            Position(page: Int($0[0]!)!, scroll: Double($0[1]!)!, zoom: Double($0[2]!)!, fits: $0[3] != nil, arrangement: Arrangement(rawValue: $0[4]!) ?? .continuous)
         }
     }
 
@@ -162,11 +167,11 @@ public final class Library {
     public func save(_ position: Position, in book: Int, pageCount: Int) throws {
         let scroll = min(max(position.scroll, 0), 1)
         try db.rows("""
-            INSERT INTO reading_progress (document_id, current_page, scroll_position, zoom_level, zoom_fit, progress, last_read_at)
-            VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            INSERT INTO reading_progress (document_id, current_page, scroll_position, zoom_level, zoom_fit, display_mode, progress, last_read_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
             ON CONFLICT (document_id) DO UPDATE SET current_page = excluded.current_page, scroll_position = excluded.scroll_position,
-                zoom_level = excluded.zoom_level, zoom_fit = excluded.zoom_fit, progress = excluded.progress, last_read_at = excluded.last_read_at
-            """, book, position.page, scroll, position.zoom, position.fitsWidth ? "width" : nil, min(1, (Double(position.page - 1) + scroll) / Double(max(pageCount, 1))))
+                zoom_level = excluded.zoom_level, zoom_fit = excluded.zoom_fit, display_mode = excluded.display_mode, progress = excluded.progress, last_read_at = excluded.last_read_at
+            """, book, position.page, scroll, position.zoom, position.fits ? "width" : nil, position.arrangement.rawValue, min(1, (Double(position.page - 1) + scroll) / Double(max(pageCount, 1))))
     }
 
     /// The saved translations of a page, by `sentenceKey`.

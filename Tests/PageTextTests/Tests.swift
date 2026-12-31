@@ -45,7 +45,7 @@ private func temporary() -> String { NSTemporaryDirectory() + "page-reader-test-
     let book = try library.add(path: "/books/one.pdf")
     #expect(try library.add(path: "/books/one.pdf") == book)
     #expect(try library.position(in: book) == nil)
-    let position = Library.Position(page: 7, scroll: 0.25, zoom: 1.5, fitsWidth: false)
+    let position = Library.Position(page: 7, scroll: 0.25, zoom: 1.5, fits: false, arrangement: .spread)
     try library.save(position, in: book, pageCount: 10)
     try library.save(.init(text: "猫。", model: "macOS"), of: "A  cat\nsleeps.", in: book, page: 7)
     try library.describe(book, title: "One", author: nil, pageCount: 10, language: .english)
@@ -93,3 +93,43 @@ private func temporary() -> String { NSTemporaryDirectory() + "page-reader-test-
     #expect(try Library(path: new, copying: old).books().isEmpty)
 }
 
+
+@Test func marksAreKeptAsPDFReaderKeepsThem() throws {
+    let library = try Library(path: temporary(), copying: nil)
+    let book = try library.add(path: "/b.pdf")
+    try library.db.rows("INSERT INTO annotations (document_id, page_number, kind, color, data, text) VALUES (?, 4, 'highlight', '#facc15', '{\"rects\":[{\"height\":13.5,\"width\":446.48,\"x\":71.95,\"y\":204.07}]}', 'words')", book)
+    let old = try library.marks(in: book)[0]
+    #expect(old.shape == .highlight([CGRect(x: 71.95, y: 204.07, width: 446.48, height: 13.5)], comment: nil) && old.text == "words")
+
+    let shapes: [Mark.Shape] = [.highlight([CGRect(x: 1, y: 2, width: 3, height: 4)], comment: "なるほど"), .ink([CGPoint(x: 1.5, y: 2), CGPoint(x: 3, y: 4)], width: 2), .note(CGPoint(x: 5, y: 6))]
+    let added = try shapes.map { try library.add(Mark(page: 2, color: "#dc2626", shape: $0, text: "t"), to: book) }
+    #expect(try library.marks(in: book) == [old] + added)
+    #expect(try library.db.rows("SELECT data FROM annotations WHERE kind = 'note'")[0][0]?.contains("\"x\":5") == true)
+
+    var changed = added[0]
+    (changed.color, changed.shape) = ("#4ade80", .highlight([CGRect(x: 1, y: 2, width: 3, height: 4)], comment: nil))
+    try library.update(changed)
+    try library.delete(added[1])
+    #expect(try library.marks(in: book) == [old, changed, added[2]])
+    // Undone: with the id it had, although others were added since.
+    _ = try library.add(Mark(page: 1, color: "#111827", shape: .note(.zero)), to: book)
+    #expect(try library.add(added[1], to: book) == added[1])
+
+    try library.setBookmark(true, page: 9, in: book)
+    try library.setBookmark(true, page: 3, in: book)
+    try library.setBookmark(true, page: 3, in: book)
+    #expect(try library.bookmarks(in: book) == [3, 9])
+    try library.setBookmark(false, page: 9, in: book)
+    #expect(try library.bookmarks(in: book) == [3])
+    try library.remove(book)
+    #expect(try library.marks(in: book).isEmpty && library.bookmarks(in: book).isEmpty)
+}
+
+@Test func aPointTouchesAMark() {
+    let line = Mark(page: 1, color: "", shape: .ink([CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0)], width: 2))
+    #expect(line.touches(CGPoint(x: 50, y: 4), slack: 4))
+    #expect(!line.touches(CGPoint(x: 50, y: 6), slack: 4))
+    #expect(!line.touches(CGPoint(x: 110, y: 0), slack: 4))
+    #expect(Mark(page: 1, color: "", shape: .ink([CGPoint(x: 5, y: 5)], width: 2)).touches(CGPoint(x: 6, y: 5), slack: 1), "a dot")
+    #expect(Mark(page: 1, color: "", shape: .note(CGPoint(x: 10, y: 10))).touches(CGPoint(x: 27, y: 27), slack: 0))
+}
