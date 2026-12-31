@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import PageText
@@ -132,4 +133,48 @@ private func temporary() -> String { NSTemporaryDirectory() + "page-reader-test-
     #expect(!line.touches(CGPoint(x: 110, y: 0), slack: 4))
     #expect(Mark(page: 1, color: "", shape: .ink([CGPoint(x: 5, y: 5)], width: 2)).touches(CGPoint(x: 6, y: 5), slack: 1), "a dot")
     #expect(Mark(page: 1, color: "", shape: .note(CGPoint(x: 10, y: 10))).touches(CGPoint(x: 27, y: 27), slack: 0))
+}
+
+@Test func wordsAreFoundHoweverThePageHasThem() {
+    func found(_ query: String, in text: String) -> [String] { SearchText(text).ranges(of: SearchText(query)).map { (text as NSString).substring(with: $0) } }
+    #expect(found("load balancer", in: "A Load\nBalancer and a load  balancer.") == ["Load\nBalancer", "load  balancer"])
+    #expect(found("information", in: "All the infor-\nmation is here.") == ["infor-\nmation"])
+    #expect(found("well-known", in: "A well-known one.") == ["well-known"])
+    #expect(found("API", in: "ＡＰＩ と api") == ["ＡＰＩ", "api"])
+    #expect(found("first", in: "The ﬁrst one") == ["ﬁrst"])
+    #expect(found("設計方法", in: "この設計\n方法は、設 計 方 法") == ["設計\n方法", "設 計 方 法"])
+    #expect(found("ガイド", in: "ｶﾞｲﾄﾞ ガイド").last == "ガイド")
+    // Not over the end of a word: that would find words that are not there.
+    #expect(found("there", in: "Put the red one here.").isEmpty)
+    #expect(found("aa", in: "aaaa") == ["aa", "aa"])
+    #expect(found("猫", in: "🐈‍⬛と猫") == ["猫"])
+    #expect(found(" ", in: "a b").isEmpty)
+}
+
+@Test func thePlaceTellsTheChapter() {
+    func chapter(_ id: Int, _ page: Int, _ top: Double) -> Chapter { Chapter(id: id, title: "\(id)", page: page, top: top, depth: 0, parents: [], hasParts: false) }
+    let chapters = [chapter(0, 3, 0), chapter(1, 10, 50), chapter(2, 10, 400), chapter(3, 25, 0)]
+    func at(_ page: Int, _ top: Double) -> Int? { PageText.chapter(at: page, top: top, in: chapters)?.id }
+    #expect(at(1, 700) == nil)
+    #expect(at(10, 0) == 0)
+    #expect(at(10, 50) == 1)
+    #expect(at(10, 399) == 2)
+    #expect(at(24, 0) == 2)
+    #expect(at(400, 0) == 3)
+}
+
+@Test func theWordsAroundAreWhole() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).pdf")
+    defer { try? FileManager.default.removeItem(at: url) }
+    var box = CGRect(x: 0, y: 0, width: 600, height: 200)
+    let context = CGContext(url as CFURL, mediaBox: &box, nil)!
+    context.beginPDFPage(nil)
+    context.textPosition = CGPoint(x: 20, y: 100)
+    let words = NSAttributedString(string: "Every gardener in the northern village waters the tomatoes early in the morning.", attributes: [.font: NSFont.systemFont(ofSize: 12)])
+    CTLineDraw(CTLineCreateWithAttributedString(words), context)
+    context.endPDFPage()
+    context.closePDF()
+    let hits = await BookSearch(url: url).hits("TOMATOES", onPages: 1..<2)
+    #expect(hits.map(\.match) == ["tomatoes"])
+    #expect(hits.first?.before.hasPrefix("village") == true || hits.first?.before.hasPrefix("northern") == true, "\(hits.first?.before ?? "")")
 }

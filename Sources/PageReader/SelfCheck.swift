@@ -12,8 +12,7 @@ enum SelfCheck {
         var asked = (ProcessInfo.processInfo.environment["CHECK"] ?? "").split(separator: " ").map(String.init)
         // Whatever happens, what was found so far is written.
         setlinebuf(stdout)
-        let marksOnly = asked.first == "marks"
-        if marksOnly { asked.removeFirst() }
+        let part = asked.count == 4 ? asked.removeFirst() : nil
         guard asked.count == 3, let number = Int(asked[1]) else { return }
         guard ProcessInfo.processInfo.environment["LIBRARY"] != nil else { print("FAILED: set LIBRARY"); exit(1) }
         try? await Task.sleep(for: .seconds(1))
@@ -34,8 +33,8 @@ enum SelfCheck {
         reader.arrange(.continuous)
         try? await Task.sleep(for: .milliseconds(500))
         window.makeKeyAndOrderFront(nil)
-        if marksOnly {
-            await checkMarks(reader, book, window, number, asked[2])
+        if let part {
+            if part == "find" { await checkFinding(reader, book, window, number, asked[2]) } else { await checkMarks(reader, book, window, number, asked[2]) }
             return NSApp.terminate(nil)
         }
         let start = Date()

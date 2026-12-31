@@ -7,7 +7,7 @@ in Swift, made to see whether it can take the place of PDF Reader.
 ./build-app.sh     # .build/Page Reader.app
 swift test         # the library, the number check, telling languages
 swift run -c release Probe columns     # reading and marking a page with two columns
-./check.sh "marks 2 60" "2 150"        # book ids and pages
+./check.sh "find 2 60" "marks 2 60" "2 150"        # book ids and pages
 ```
 
 The last one works the app as a reader would, with the mouse and the keys, on a copy of the library.

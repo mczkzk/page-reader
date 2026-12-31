@@ -17,7 +17,16 @@ struct PageReaderApp: App {
                 Button("取り消す") { undo(redo: false) }.keyboardShortcut("z")
                 Button("やり直す") { undo(redo: true) }.keyboardShortcut("z", modifiers: [.command, .shift])
             }
+            CommandGroup(after: .pasteboard) {
+                Divider()
+                Button("この本を検索…") { reader.finder.ask() }.keyboardShortcut("f").disabled(reader.document == nil)
+                Button("次を検索") { reader.find(1) }.keyboardShortcut("g").disabled(reader.finder.hits.isEmpty)
+                Button("前を検索") { reader.find(-1) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(reader.finder.hits.isEmpty)
+            }
             CommandMenu("ページ") {
+                Button("前にいた所へ戻る") { reader.goBack() }.keyboardShortcut("[").disabled(reader.behind.isEmpty)
+                Button("戻る前の所へ進む") { reader.goForward() }.keyboardShortcut("]").disabled(reader.ahead.isEmpty)
+                Divider()
                 Button("しおりを付ける / 外す") { if let page = reader.content?.number { reader.marks.toggleBookmark(page) } }.keyboardShortcut("d")
                 Divider()
                 Button("前のページ") { reader.view?.turn(by: -1) }
@@ -86,8 +95,7 @@ func press(_ event: NSEvent, _ reader: Reader) -> Bool {
 
 struct ReaderWindow: View {
     let reader: Reader
-    private enum Side: String, CaseIterable { case books = "本棚", marks = "印" }
-    @State private var side = Side.books
+    @State private var columns = NavigationSplitViewVisibility.automatic
     @State private var keys: Any?
     @State private var adding = false
     @State private var removing: Library.Book?
@@ -100,16 +108,22 @@ struct ReaderWindow: View {
     }
 
     private var window: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             Group {
-                if side == .books { shelf } else { MarkList(reader: reader) }
+                switch reader.side {
+                case .books: shelf
+                case .contents: ContentsList(reader: reader)
+                case .marks: MarkList(reader: reader)
+                case .find: FindList(reader: reader)
+                }
             }
+            .frame(maxHeight: .infinity)
             .safeAreaInset(edge: .top) {
-                Picker("左の欄", selection: $side) { ForEach(Side.allCases, id: \.self) { Text($0.rawValue) } }
+                Picker("左の欄", selection: Bindable(reader).side) { ForEach(Reader.Side.allCases, id: \.self) { Text($0.rawValue) } }
                     .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 10).padding(.bottom, 6)
             }
             .safeAreaInset(edge: .bottom) {
-                if side == .books { Button("PDF を追加…", systemImage: "plus") { adding = true }.buttonStyle(.borderless).padding(8) }
+                if reader.side == .books { Button("PDF を追加…", systemImage: "plus") { adding = true }.buttonStyle(.borderless).padding(8) }
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 240)
         } detail: {
@@ -118,7 +132,10 @@ struct ReaderWindow: View {
         .navigationTitle(reader.book?.title ?? "Page Reader")
         .navigationSubtitle(reader.content.map { "\($0.number) / \(reader.document?.pageCount ?? 0) ページ" } ?? "")
         .toolbar { tools }
-        .onReceive(NotificationCenter.default.publisher(for: .showMarks)) { _ in side = .marks }
+        .onChange(of: reader.finder.focus) {
+            columns = .all
+            reader.side = .find
+        }
         .onAppear {
             keys = keys ?? NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 MainActor.assumeIsolated { press(event, reader) } ? nil : event
@@ -145,6 +162,7 @@ struct ReaderWindow: View {
             HSplitView {
                 BookView(reader: reader).frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .top) { colors }
+                    .overlay(alignment: .bottom) { wayBack }
                 translation.frame(minWidth: 260, idealWidth: 420, maxWidth: .infinity, maxHeight: .infinity).background(.background)
             }
         } else {
@@ -163,6 +181,17 @@ struct ReaderWindow: View {
         if !reader.marks.tool.colors.isEmpty {
             Swatches(colors: reader.marks.tool.colors, chosen: Bindable(reader.marks).color)
                 .padding(8).background(.regularMaterial, in: .capsule).shadow(radius: 2).padding(8)
+        }
+    }
+
+    /// Offered near where a jump landed, and gone once the reader goes on from there.
+    @ViewBuilder private var wayBack: some View {
+        if reader.offersWayBack {
+            HStack(spacing: 14) {
+                if let place = reader.behind.last { Button("\(place.page) ページに戻る", systemImage: "chevron.backward") { reader.goBack() }.help("前にいた所へ戻る (⌘[)") }
+                if let place = reader.ahead.last { Button("\(place.page) ページへ進む", systemImage: "chevron.forward") { reader.goForward() }.help("戻る前の所へ進む (⌘])") }
+            }
+            .buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 8).background(.regularMaterial, in: .capsule).shadow(radius: 2).padding(12)
         }
     }
 
@@ -280,7 +309,7 @@ struct MarkList: View {
                 if !reader.marks.bookmarks.isEmpty {
                     Section("しおり") {
                         ForEach(reader.marks.bookmarks, id: \.self) { page in
-                            row { Label("\(page) ページ", systemImage: "bookmark.fill") } go: { reader.go(to: page) }
+                            row { Label("\(page) ページ", systemImage: "bookmark.fill") } go: { reader.jump { $0.go(to: page) } }
                                 .contextMenu { Button("しおりを外す") { reader.marks.toggleBookmark(page) } }
                         }
                     }
@@ -288,7 +317,7 @@ struct MarkList: View {
                 if !marks.isEmpty {
                     Section("マーカー、付箋、手書き") {
                         ForEach(marks) { mark in
-                            row { MarkRow(mark: mark) } go: { reader.go(to: mark.page, top: mark.top) }
+                            row { MarkRow(mark: mark) } go: { reader.jump { $0.go(to: mark.page, top: mark.top) } }
                                 .contextMenu { Button("削除", role: .destructive) { reader.marks.remove(mark) } }
                         }
                     }

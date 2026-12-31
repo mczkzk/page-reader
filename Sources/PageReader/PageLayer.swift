@@ -8,6 +8,9 @@ let markColor = NSColor(hex: "#facc15").withAlphaComponent(0.5)
 final class PageLayer: NSView {
     /// Where the sentence pointed at is, in the page's own points (from the bottom left).
     var boxes: [CGRect] = [] { didSet { if boxes != oldValue { inks.needsDisplay = true } } }
+    /// Where the words looked for are, in the page's own points, and which of them was gone to.
+    var found: [CGRect] = [] { didSet { if found != oldValue { inks.needsDisplay = true } } }
+    var foundNow: [CGRect] = [] { didSet { if foundNow != oldValue { inks.needsDisplay = true } } }
     var marks: [Mark] = [] {
         didSet {
             guard marks != oldValue else { return }
@@ -52,6 +55,10 @@ final class PageLayer: NSView {
     private func drawInks() {
         markColor.setFill()
         for box in boxes { NSBezierPath(roundedRect: box.offsetBy(dx: -page.minX, dy: -page.minY).insetBy(dx: -1, dy: 0), xRadius: 2, yRadius: 2).fill() }
+        for (places, color) in [(found, NSColor(hex: "#fde68a")), (foundNow, NSColor(hex: "#fb923c"))] {
+            color.setFill()
+            for box in places { NSBezierPath(roundedRect: box.offsetBy(dx: -page.minX, dy: -page.minY).insetBy(dx: -1, dy: 0), xRadius: 2, yRadius: 2).fill() }
+        }
         for mark in marks + (stroke.map { [$0] } ?? []) {
             let color = NSColor(hex: mark.color)
             switch mark.shape {

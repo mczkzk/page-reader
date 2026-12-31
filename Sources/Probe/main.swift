@@ -128,7 +128,21 @@ if arguments[1] == "columns" {
 } else {
     let book = try! Library().books().first { $0.id == Int(arguments[2]) }!
     let pdf = PDFDocument(url: URL(fileURLWithPath: book.path))!
-    if arguments[1] == "reuse" {
+    if arguments[1] == "search" {
+        // Time, and the number of places, against looking for the same letters without any spaces.
+        let search = BookSearch(url: URL(fileURLWithPath: book.path))
+        for query in arguments.dropFirst(3) {
+            let start = Date()
+            let hits = await search.hits(query, onPages: 1..<pdf.pageCount + 1)
+            let seconds = Date().timeIntervalSince(start)
+            var loose = 0, wrong = 0
+            for number in 1...pdf.pageCount { loose += bare(pdf.page(at: number - 1)!.string ?? "").components(separatedBy: bare(query)).count - 1 }
+            for hit in hits where boxes(of: hit.range, on: pdf.page(at: hit.page - 1)!).isEmpty || bare(pdf.page(at: hit.page - 1)!.selection(for: hit.range)?.string ?? "") != bare(query) { wrong += 1 }
+            print(String(format: "book %d \"%@\": %d places in %.2f s, %d with all spaces ignored, %d whose box holds other words", book.id, query, hits.count, seconds, loose, wrong))
+        }
+        let chapters = contents(of: pdf)
+        print("   contents: \(chapters.count) entries, depth \(chapters.map(\.depth).max() ?? 0), with a place on the page: \(chapters.filter { $0.top > 0 }.count)")
+    } else if arguments[1] == "reuse" {
         // How many sentences find a translation made by PDF Reader, on pages that have any.
         let library = try! Library()
         var pages = 0, total = 0, found = 0, whole = 0

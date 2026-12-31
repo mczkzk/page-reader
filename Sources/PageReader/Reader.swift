@@ -28,6 +28,23 @@ final class Reader {
     var problem: String?
     var pointedAt: Sentence?
     let marks = Marks()
+    let finder = Finder()
+    /// What the left column shows.
+    enum Side: String, CaseIterable { case books = "本棚", contents = "目次", marks = "印", find = "検索" }
+    var side = Side.books
+    private(set) var chapters: [Chapter] = []
+    /// The one being read.
+    private(set) var chapter: Chapter?
+    /// The entries whose parts are shown.
+    private(set) var opened: Set<Int> = []
+    @ObservationIgnored private var openedByItself: Set<Int> = []
+    /// The places left by jumping, and those gone back from; the nearest is the last.
+    private(set) var behind: [Library.Position] = []
+    private(set) var ahead: [Library.Position] = []
+    /// Where the last jump led.
+    private var landed: Library.Position?
+    /// The same, unless it was going back: a place gone back to is one to remember again.
+    @ObservationIgnored private var wandered: Library.Position?
     private(set) var arrangement = Library.Arrangement.continuous
     /// What the pages show now, as a percentage of the printed size.
     var percent = 100
@@ -103,6 +120,8 @@ final class Reader {
         if book.cover == nil { drawCover(book, opened) }
         keepFingerprint(book)
         if let library { marks.open(book.id, in: library) }
+        finder.open(URL(fileURLWithPath: book.path), pageCount: opened.pageCount)
+        chapters = contents(of: opened)
         arrangement = beginning?.arrangement ?? .continuous
         document = opened
     }
@@ -112,6 +131,9 @@ final class Reader {
         savePosition()
         work?.cancel()
         marks.close()
+        finder.close()
+        openedByItself = []
+        (chapters, chapter, opened, behind, ahead, landed, wandered) = ([], nil, [], [], [], nil, nil)
         (book, document, content, beginning, pointedAt) = (nil, nil, nil, nil, nil)
         translations = [:]
         isTranslating = false
@@ -154,6 +176,7 @@ final class Reader {
 
     /// Called whenever the pages were scrolled or zoomed.
     func moved() {
+        if let position = view?.position, !isAt(landed) { read(chapterAt(position)) }
         saving?.cancel()
         saving = Task {
             try? await Task.sleep(for: .milliseconds(500))
@@ -167,6 +190,96 @@ final class Reader {
         attempt { try library?.save(position, in: book.id, pageCount: document.pageCount) }
         refresh()
     }
+
+    // MARK: Getting around
+
+    private func isAt(_ place: Library.Position?) -> Bool {
+        guard let place, let now = view?.position else { return false }
+        return now.page == place.page && abs(now.scroll - place.scroll) < 0.003
+    }
+
+    /// Goes somewhere far away and remembers the place left. Not when nothing was read since the
+    /// last jump: going through a list of places leaves only the one it began at.
+    func jump(_ go: (PointedPDFView) -> Void) {
+        guard let view, let left = view.position else { return }
+        let wandering = isAt(wandered)
+        go(view)
+        if isAt(left) { return }
+        if !wandering { leave(left) }
+        land()
+        wandered = landed
+    }
+
+    /// A link in the book was followed by PDFKit itself.
+    func followed(from left: Library.Position) {
+        if isAt(left) { return }
+        leave(left)
+        land()
+    }
+
+    private func leave(_ place: Library.Position) {
+        behind.append(place)
+        ahead = []
+    }
+
+    private func land() {
+        landed = view?.position
+        if let landed { read(chapterAt(landed)) }
+    }
+
+    func goBack() { retrace(\.behind, \.ahead) }
+    func goForward() { retrace(\.ahead, \.behind) }
+
+    private func retrace(_ from: ReferenceWritableKeyPath<Reader, [Library.Position]>, _ to: ReferenceWritableKeyPath<Reader, [Library.Position]>) {
+        guard let view, let now = view.position, let place = self[keyPath: from].popLast() else { return }
+        self[keyPath: to].append(now)
+        view.go(to: place.page, scroll: place.scroll)
+        land()
+        wandered = nil
+    }
+
+    /// Within a page or two of where the jump led.
+    var offersWayBack: Bool {
+        guard let landed, let content, !behind.isEmpty || !ahead.isEmpty else { return false }
+        return abs(content.number - landed.page) <= 2
+    }
+
+    func go(to chapter: Chapter) {
+        jump { $0.go(to: chapter.page, top: chapter.top) }
+        // Several may begin at one place, or on a page that is shown whole.
+        (landed, wandered) = (view?.position, view?.position)
+        read(chapter)
+    }
+
+    func toggle(_ chapter: Chapter) {
+        openedByItself.remove(chapter.id)
+        if opened.remove(chapter.id) == nil { opened.insert(chapter.id) }
+    }
+
+    private func chapterAt(_ place: Library.Position) -> Chapter? {
+        guard let page = document?.page(at: place.page - 1) else { return nil }
+        return PageText.chapter(at: place.page, top: place.scroll * page.bounds(for: .cropBox).height, in: chapters)
+    }
+
+    private func read(_ chapter: Chapter?) {
+        guard chapter != self.chapter else { return }
+        self.chapter = chapter
+        // What opened by itself closes again; what the reader opened stays.
+        let parents = Set(chapter?.parents ?? []), kept = opened.subtracting(openedByItself)
+        openedByItself = parents.subtracting(kept)
+        opened = kept.union(parents)
+    }
+
+    func find(_ step: Int) {
+        Task { if let hit = await finder.step(step, from: content?.number ?? 1) { show(hit) } }
+    }
+
+    func go(to hit: Hit) {
+        finder.choose(hit)
+        show(hit)
+    }
+
+    private func show(_ hit: Hit) { jump { $0.reveal(hit) } }
 
     // MARK: Translation
 
@@ -198,9 +311,6 @@ final class Reader {
         self.arrangement = arrangement
         view?.arrange(arrangement)
     }
-
-    /// Goes to a place in the book.
-    func go(to page: Int, top: Double = 0) { view?.go(to: page, top: top) }
 
     func translateAgain() {
         guard let content, let book else { return }

@@ -11,6 +11,7 @@ struct BookView: NSViewRepresentable {
         view.reader = reader
         // Has to be there before the document, or pages already laid out get no layer.
         view.pageOverlayViewProvider = view
+        view.delegate = view.links
         view.displaysAsBook = true
         view.autoScales = true
         view.minScaleFactor = 0.25 * printedSize
@@ -23,6 +24,7 @@ struct BookView: NSViewRepresentable {
         if view.document !== reader.document { view.open(reader.document, at: reader.beginning) }
         view.mark(reader.pointedAt)
         view.show(reader.marks.all)
+        view.showFound(reader.finder.hits, now: reader.finder.now)
         view.tool = reader.marks.tool
     }
 }
@@ -33,6 +35,7 @@ private let steps = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 2
 
 final class PointedPDFView: PDFView {
     weak var reader: Reader?
+    let links = Links()
     private var marked: Sentence?
     /// Where to begin, until the pages are laid out. Nothing is saved before that.
     private var beginning: Library.Position??
@@ -151,11 +154,35 @@ final class PointedPDFView: PDFView {
 
     /// `top`: how far down the page, in page points.
     func go(to number: Int, top: Double = 0) {
-        guard var position, let document, let page = document.page(at: number - 1) else { return }
-        position.page = number
-        position.scroll = top / page.bounds(for: displayBox).height
-        scroll(to: position)
+        guard let page = document?.page(at: number - 1) else { return }
+        go(to: number, scroll: top / page.bounds(for: displayBox).height)
+    }
+
+    func go(to number: Int, scroll: Double) {
+        guard var position else { return }
+        (position.page, position.scroll) = (number, scroll)
+        self.scroll(to: position)
         pagesMoved()
+    }
+
+    /// Shows words that were found, and leaves the page alone when they are in sight already.
+    func reveal(_ hit: Hit) {
+        guard let page = document?.page(at: hit.page - 1), let first = boxes(of: hit.range, on: page).first else { return go(to: hit.page) }
+        let box = page.bounds(for: displayBox)
+        // Clear of the toolbar above and the buttons below.
+        let clear = bounds.insetBy(dx: 0, dy: 60)
+        if reader?.content?.pages.contains(page) != true || !(clear.minY...clear.maxY).contains(convert(first, from: page).midY) {
+            // With some lines above them, but not so many that the page before counts as the one read.
+            go(to: hit.page, top: max(0, box.maxY - first.maxY - bounds.height / 4 / scaleFactor))
+        }
+        // Sideways, when the page is larger than the window.
+        guard let pages = documentView, let scroll = pages.enclosingScrollView else { return }
+        let shown = convert(first, from: page)
+        guard shown.minX < bounds.minX || shown.maxX > bounds.maxX else { return }
+        var origin = scroll.contentView.bounds.origin
+        origin.x += pages.convert(CGPoint(x: shown.midX, y: 0), from: self).x - pages.convert(CGPoint(x: bounds.midX, y: 0), from: self).x
+        scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(CGRect(origin: origin, size: scroll.contentView.bounds.size)).origin)
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     func turn(by step: Int) {
@@ -228,6 +255,27 @@ final class PointedPDFView: PDFView {
         layer(for: page).boxes = reader?.content?.places.first { $0.sentence == sentence }?.boxes ?? []
     }
 
+    // MARK: Words looked for
+
+    private var foundCount = 0
+    private var foundNow: Hit?
+
+    func showFound(_ hits: [Hit], now: Hit?) {
+        // They are only added to, or begun anew, so their number tells whether they changed.
+        guard hits.count != foundCount || now != foundNow || hits.first != firstFound, let document else { return }
+        (foundCount, foundNow, firstFound) = (hits.count, now, hits.first)
+        for index in 0..<document.pageCount {
+            if let page = document.page(at: index), let layer = layers[ObjectIdentifier(page)] { showFound(on: page, layer) }
+        }
+    }
+    private var firstFound: Hit?
+
+    private func showFound(on page: PDFPage, _ layer: PageLayer) {
+        let hits = reader?.finder.onPage[number(of: page)] ?? []
+        layer.found = hits.filter { $0 != foundNow }.flatMap { boxes(of: $0.range, on: page) }
+        layer.foundNow = hits.contains { $0 == foundNow } ? boxes(of: foundNow!.range, on: page) : []
+    }
+
     // MARK: Marks
 
     private var layers: [ObjectIdentifier: PageLayer] = [:]
@@ -237,6 +285,7 @@ final class PointedPDFView: PDFView {
         if let layer = layers[ObjectIdentifier(page)] { return layer }
         let layer = PageLayer(page: page.bounds(for: displayBox))
         layer.marks = marks(on: page)
+        showFound(on: page, layer)
         layers[ObjectIdentifier(page)] = layer
         return layer
     }
@@ -266,6 +315,8 @@ final class PointedPDFView: PDFView {
     }
     private var stroke: (page: PDFPage, mark: Mark)?
     private var pressedAt: CGPoint?
+    /// Where the reader was when a link was pressed.
+    private var pressedLinkFrom: Library.Position?
     private var editor: (popover: NSPopover, draft: Draft)?
     private var editorClosed = 0.0
 
@@ -292,6 +343,8 @@ final class PointedPDFView: PDFView {
 
     override func mouseDown(with event: NSEvent) {
         pressedAt = event.locationInWindow
+        let point = convert(event.locationInWindow, from: nil), link = page(for: point, nearest: false).flatMap { $0.annotation(at: convert(point, to: $0)) }
+        pressedLinkFrom = !takesMouse && link?.type == "Link" ? position : nil
         guard takesMouse else { return super.mouseDown(with: event) }
         window?.makeFirstResponder(self)
         guard let reader, let (page, point) = place(event) else { return }
@@ -330,6 +383,12 @@ final class PointedPDFView: PDFView {
         }
         guard !takesMouse else { return }
         super.mouseUp(with: event)
+        if let from = pressedLinkFrom {
+            pressedLinkFrom = nil
+            // PDFKit goes there by itself, in its own time.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.reader?.followed(from: from) }
+            if tool == .select { return }
+        }
         released(event)
     }
 
@@ -407,6 +466,14 @@ final class PointedPDFView: PDFView {
 
 extension Mark {
     var isNote: Bool { if case .note = shape { true } else { false } }
+}
+
+/// Apart from the view, which would otherwise ask itself again and again: it has methods of the same names.
+final class Links: NSObject, PDFViewDelegate {
+    /// A book must not be able to open files or start other programs.
+    func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
+        if ["http", "https", "mailto", "tel"].contains(url.scheme?.lowercased()) { NSWorkspace.shared.open(url) }
+    }
 }
 
 extension PointedPDFView: NSPopoverDelegate {
