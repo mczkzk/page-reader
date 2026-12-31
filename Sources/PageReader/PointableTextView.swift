@@ -21,7 +21,7 @@ class PointableTextView: NSTextView {
     func mark(_ ranges: [NSRange]) {
         guard let layoutManager else { return }
         layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0))
-        for range in ranges { layoutManager.addTemporaryAttribute(.backgroundColor, value: markColor, forCharacterRange: range) }
+        for range in ranges { layoutManager.addTemporaryAttribute(.backgroundColor, value: pointedInText, forCharacterRange: range) }
     }
 
     func isMarked(_ range: NSRange) -> Bool { layoutManager?.temporaryAttribute(.backgroundColor, atCharacterIndex: range.location, effectiveRange: nil) != nil }

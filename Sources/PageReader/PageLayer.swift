@@ -1,7 +1,10 @@
 import AppKit
 import PageText
 
-let markColor = NSColor(hex: "#facc15").withAlphaComponent(0.5)
+// A faint gray, not a color: it follows the pointer all the time, and must not look like a marker.
+// The page is white in dark mode too, the text beside it is not.
+let pointedOnPage = NSColor.black.withAlphaComponent(0.08)
+let pointedInText = NSColor.labelColor.withAlphaComponent(0.08)
 
 /// Lies over one page and shows the marks and the sentence pointed at, without the page itself
 /// being drawn again. The page below takes the clicks.
@@ -53,7 +56,7 @@ final class PageLayer: NSView {
     private func flipped(_ box: CGRect) -> CGRect { CGRect(x: box.minX, y: page.height - box.maxY, width: box.width, height: box.height) }
 
     private func drawInks() {
-        markColor.setFill()
+        pointedOnPage.setFill()
         for box in boxes { NSBezierPath(roundedRect: box.offsetBy(dx: -page.minX, dy: -page.minY).insetBy(dx: -1, dy: 0), xRadius: 2, yRadius: 2).fill() }
         for (places, color) in [(found, NSColor(hex: "#fde68a")), (foundNow, NSColor(hex: "#fb923c"))] {
             color.setFill()
