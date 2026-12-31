@@ -48,8 +48,13 @@ final class Reader {
     let marks = Marks()
     let finder = Finder()
     /// What the left column shows.
-    enum Side: String, CaseIterable { case books = "本棚", contents = "目次", marks = "印", find = "検索" }
+    enum Side: String, CaseIterable { case books = "本棚", contents = "目次", pages = "ページ", marks = "印", find = "検索" }
     var side = Side.books
+    /// The page numbers printed in the book, where they are not what counting gives.
+    private(set) var printed: [String]?
+    private(set) var thumbnails: Thumbnails?
+    /// The reader asked to type a page number.
+    var wantsNumber = false
     private(set) var chapters: [Chapter] = []
     /// The one being read.
     private(set) var chapter: Chapter?
@@ -157,6 +162,8 @@ final class Reader {
         if let library { marks.open(book.id, in: library) }
         finder.open(URL(fileURLWithPath: book.path), pageCount: opened.pageCount)
         chapters = contents(of: opened)
+        printed = printedNumbers(of: opened)
+        thumbnails = Thumbnails(URL(fileURLWithPath: book.path))
         summary.open(library.map { .init(book: book.id, document: opened, library: $0) })
         if book.language != .japanese {
             // With a copy of its own: PDFKit's documents must not be read from two sides at once.
@@ -180,6 +187,7 @@ final class Reader {
         finder.close()
         openedByItself = []
         summary.open(nil)
+        (printed, thumbnails) = (nil, nil)
         (chapters, chapter, opened, behind, ahead, landed, wandered) = ([], nil, [], [], [], nil, nil)
         (book, document, content, beginning, pointedAt) = (nil, nil, nil, nil, nil)
         translations = [:]
@@ -217,6 +225,15 @@ final class Reader {
             let fingerprint = await Task.detached { try? Library.fingerprint(path: book.path) }.value
             if let fingerprint { attempt { try library.setFingerprint(fingerprint, of: book.id) } }
         }
+    }
+
+    /// What the reader says about the book is never replaced by a guess.
+    func setLanguage(_ language: Library.Book.Language) {
+        guard let book, let pages = content?.pages else { return }
+        attempt { try library?.setLanguage(language, of: book.id) }
+        refresh()
+        content = nil
+        show(pages)
     }
 
     // MARK: Position
@@ -316,6 +333,11 @@ final class Reader {
         let parents = Set(chapter?.parents ?? []), kept = opened.subtracting(openedByItself)
         openedByItself = parents.subtracting(kept)
         opened = kept.union(parents)
+    }
+
+    func askForNumber() {
+        side = .pages
+        wantsNumber = true
     }
 
     func find(_ step: Int) {

@@ -31,6 +31,7 @@ struct PageReaderApp: App {
                 Divider()
                 Button("しおりを付ける / 外す") { if let page = reader.content?.number { reader.marks.toggleBookmark(page) } }.keyboardShortcut("d")
                 Divider()
+                Button("ページ番号へ移動…") { reader.askForNumber() }.keyboardShortcut("g", modifiers: [.command, .option]).disabled(reader.document == nil)
                 Button("前のページ") { reader.view?.turn(by: -1) }
                 Button("次のページ") { reader.view?.turn(by: 1) }
                 Divider()
@@ -125,6 +126,7 @@ struct ReaderWindow: View {
                         ChapterSummaryView(summary: reader.summary)
                         ContentsList(reader: reader)
                     }
+                case .pages: PageList(reader: reader)
                 case .marks: MarkList(reader: reader)
                 case .find: FindList(reader: reader)
                 }
@@ -145,17 +147,20 @@ struct ReaderWindow: View {
                     .buttonStyle(.borderless).padding(8)
                 }
             }
-            .navigationSplitViewColumnWidth(min: 200, ideal: 240)
+            .navigationSplitViewColumnWidth(min: 240, ideal: 250)
         } detail: {
             detail
         }
         .navigationTitle(reader.book?.title ?? "Page Reader")
-        .navigationSubtitle(reader.content.map { "\($0.number) / \(reader.document?.pageCount ?? 0) ページ" } ?? "")
+        .navigationSubtitle(reader.content.map { "\($0.number) / \(reader.document?.pageCount ?? 0) ページ" + ((reader.printed?[$0.number - 1]).flatMap { $0.isEmpty ? nil : " (本の番号 \($0))" } ?? "") } ?? "")
         .toolbar { tools }
         .onChange(of: reader.finder.focus) {
             columns = .all
             reader.side = .find
         }
+        .onChange(of: reader.wantsNumber) { if reader.wantsNumber { columns = .all } }
+        // From the Finder, or dropped on the app's icon.
+        .onOpenURL { url in if url.isFileURL { reader.add([url]) } }
         .onAppear {
             keys = keys ?? NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 MainActor.assumeIsolated { press(event, reader) } ? nil : event
@@ -305,7 +310,10 @@ struct ReaderWindow: View {
                     Text("訳").font(.headline)
                     if reader.isTranslating { ProgressView().controlSize(.small) }
                     Spacer()
-                    PageMenu(translateAgain: reader.translateAgain, explainAgain: reader.explainAgain, showNotes: reader.explain)
+                    PageMenu(translateAgain: reader.translateAgain, explainAgain: reader.explainAgain, showNotes: reader.explain) {
+                        Divider()
+                        Button("この本は日本語 (訳さない)") { reader.setLanguage(.japanese) }
+                    }
                 }
                 .padding(.horizontal, 14).padding(.top, 10)
             }
@@ -319,6 +327,8 @@ struct ReaderWindow: View {
             }
             if reader.content?.isJapanese == true {
                 ContentUnavailableView("日本語のページです", systemImage: "character.book.closed.ja", description: Text("訳すものはありません。"))
+                // Only where the whole book was taken for Japanese, not for one page of an English one.
+                if reader.book?.language == .japanese { Button("この本を英語の本として訳す") { reader.setLanguage(.english) }.padding(.bottom, 24) }
             } else if reader.content?.paragraphs.isEmpty == true {
                 ContentUnavailableView("文字のないページです", systemImage: "photo", description: Text("図や写真だけのページや、スキャンしたページは訳せません。"))
             } else {

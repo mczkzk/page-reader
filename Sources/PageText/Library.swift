@@ -155,6 +155,11 @@ public final class Library {
     public func remove(_ book: Int) throws { try db.rows("DELETE FROM documents WHERE id = ?", book) }
 
     /// What is only known once the PDF was opened.
+    /// As the reader says, not as it was guessed.
+    public func setLanguage(_ language: Book.Language, of book: Int) throws {
+        try db.rows("UPDATE documents SET language = ?, language_by_reader = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?", language.rawValue, book)
+    }
+
     public func describe(_ book: Int, title: String?, author: String?, pageCount: Int, language: Book.Language) throws {
         try db.rows("""
             UPDATE documents SET title = COALESCE(?, title), author = ?, page_count = ?,

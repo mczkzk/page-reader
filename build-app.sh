@@ -6,6 +6,9 @@
 set -e
 cd "$(dirname "$0")"
 if [ "$1" = daily ]; then name="Page Reader"; id=io.github.mczkzk.page-reader; else name="Page Reader Dev"; id=io.github.mczkzk.page-reader.dev; fi
+# Offered for PDFs in the Finder, without becoming what opens them by itself. Only the daily one.
+types='<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>PDF</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>com.adobe.pdf</string></array></dict></array>'
+[ "$1" = daily ] || types=
 swift build -c release
 app=".build/$name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -23,6 +26,7 @@ cat > "$app/Contents/Info.plist" <<P
 <key>CFBundleDevelopmentRegion</key><string>ja</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSHighResolutionCapable</key><true/>
+$types
 <!-- Ollama on this Mac is spoken to without encryption; nothing else is. -->
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>

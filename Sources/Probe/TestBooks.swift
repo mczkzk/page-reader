@@ -7,7 +7,8 @@ func makeTestBooks(in folder: URL) throws {
     let library = try Library(path: folder.appendingPathComponent("library.db").path, copying: nil)
     for (name, pages) in [("Harbor Systems", englishPages()), ("港の本", japanesePages())] {
         let file = folder.appendingPathComponent(name + ".pdf")
-        try draw(pages).write(to: file)
+        let book = draw(pages)
+        try (name == "Harbor Systems" ? numbered(book) : book).write(to: file)
         _ = try library.add(path: file.path)
     }
 }
@@ -101,4 +102,18 @@ private func draw(_ pages: [Page]) -> Data {
     CGPDFContextSetOutline(context, [kCGPDFOutlineChildren: outline] as CFDictionary)
     context.closePDF()
     return data as Data
+}
+
+/// The contents become page "i", and the text begins at page 1. Drawing cannot say that, so it is
+/// written behind the finished file, as an update of its first object of all, the catalog.
+private func numbered(_ book: Data) -> Data {
+    let text = String(data: book, encoding: .isoLatin1)!
+    guard let type = text.range(of: "/Type /Catalog"), let start = text.range(of: " 0 obj", options: .backwards, range: text.startIndex..<type.lowerBound),
+          let end = text.range(of: "endobj", range: type.upperBound..<text.endIndex), let old = text.range(of: "startxref\n", options: .backwards), let trailer = text.range(of: "trailer", options: .backwards) else { return book }
+    let id = text[..<start.lowerBound].split(separator: "\n").last!
+    let object = "\(id) 0 obj" + text[start.upperBound..<end.upperBound].replacingOccurrences(of: "/Type /Catalog", with: "/Type /Catalog /PageLabels << /Nums [0 << /S /r >> 1 << /S /D >>] >>") + "\n"
+    let before = text[old.upperBound...].prefix { $0.isNumber }
+    let words = text[trailer.upperBound..<old.lowerBound].replacingOccurrences(of: "/Size", with: "/Prev \(before) /Size")
+    let update = "\n" + object, table = "xref\n\(id) 1\n" + String(format: "%010d", book.count + 1) + " 00000 n \ntrailer" + words + "startxref\n\(book.count + update.utf8.count)\n%%EOF\n"
+    return book + Data((update + table).utf8)
 }

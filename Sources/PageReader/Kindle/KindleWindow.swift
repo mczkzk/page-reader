@@ -19,7 +19,7 @@ struct KindleWindow: View {
                     Text("接続中: \(title.isEmpty ? "Kindle" : title)").lineLimit(1).help(title)
                     if kindle.work == .translating { ProgressView().controlSize(.mini) }
                     Spacer()
-                    PageMenu(translateAgain: kindle.again, explainAgain: kindle.explainAgain, showNotes: { kindle.explain() }).disabled(kindle.work != .none)
+                    PageMenu(translateAgain: kindle.again, explainAgain: kindle.explainAgain, showNotes: { kindle.explain() }) {}.disabled(kindle.work != .none)
                     Button("停止", systemImage: "stop.fill") { kindle.stop() }.help("Kindle の読み取りをやめる")
                 }
                 .font(.callout).padding(10)
