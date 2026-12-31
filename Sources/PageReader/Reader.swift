@@ -47,6 +47,7 @@ final class Reader {
     var pointedAt: Sentence?
     let marks = Marks()
     let finder = Finder()
+    let aloud = ReadAloud()
     /// What the left column shows.
     enum Side: String, CaseIterable { case books = "本棚", contents = "目次", pages = "ページ", marks = "印", find = "検索" }
     var side = Side.books
@@ -182,6 +183,7 @@ final class Reader {
         work?.cancel()
         noteTask?.cancel()
         wordCounts = nil
+        aloud.stop()
         (explained, noteWork, pointedNote) = ([], .none, nil)
         marks.close()
         finder.close()
@@ -351,6 +353,16 @@ final class Reader {
 
     private func show(_ hit: Hit) { jump { $0.reveal(hit) } }
 
+    // MARK: Reading aloud
+
+    func readAloud() {
+        guard let view, let content, let place = view.position else { return }
+        // The page follows the voice, but only when the sentence is out of sight.
+        aloud.start(in: view, page: content.pages.count > 1 ? content.number : place.page) { [weak self] sentence, boxes in
+            if let first = boxes.first { self?.view?.reveal(first, on: sentence.page) } else { self?.view?.go(to: sentence.page) }
+        }
+    }
+
     // MARK: Translation
 
     func show(_ pages: [PDFPage]) {
@@ -459,7 +471,8 @@ final class Reader {
     /// What is pointed at beside the page: a sentence, or the words of a note.
     var markedOnPage: (page: Int, boxes: [CGRect])? {
         if let pointedNote, explained.indices.contains(pointedNote) { return (explained[pointedNote].page, explained[pointedNote].boxes) }
-        return content?.places.first { $0.sentence == pointedAt }.map { ($0.sentence.page, $0.boxes) }
+        if let place = content?.places.first(where: { $0.sentence == pointedAt }) { return (place.sentence.page, place.boxes) }
+        return aloud.spoken.map { ($0.sentence.page, $0.boxes) }
     }
 
     private func translate(_ content: PageContent, of book: Library.Book) {

@@ -15,7 +15,7 @@ struct TranslationView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let text = scroll.documentView as? PointedTextView else { return }
         text.show(reader.content, reader.translations, reader.explained)
-        text.mark(reader.pointedAt)
+        text.mark(reader.pointedAt ?? reader.aloud.spoken?.sentence)
         text.markNote(reader.pointedNote)
     }
 }

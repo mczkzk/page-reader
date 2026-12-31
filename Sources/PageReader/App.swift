@@ -93,6 +93,10 @@ func press(_ event: NSEvent, _ reader: Reader) -> Bool {
     case .pageDown where reader.view?.turnsPages == true: reader.view?.turn(by: 1); return true
     default: break
     }
+    if event.charactersIgnoringModifiers == " ", reader.aloud.state != .off {
+        reader.aloud.pauseOrGoOn()
+        return true
+    }
     if event.keyCode == 53 { // Escape
         reader.marks.tool = .select
         return true
@@ -153,7 +157,6 @@ struct ReaderWindow: View {
         }
         .navigationTitle(reader.book?.title ?? "Page Reader")
         .navigationSubtitle(reader.content.map { "\($0.number) / \(reader.document?.pageCount ?? 0) ページ" + ((reader.printed?[$0.number - 1]).flatMap { $0.isEmpty ? nil : " (本の番号 \($0))" } ?? "") } ?? "")
-        .toolbar { tools }
         .onChange(of: reader.finder.focus) {
             columns = .all
             reader.side = .find
@@ -185,9 +188,19 @@ struct ReaderWindow: View {
     @ViewBuilder private var detail: some View {
         if reader.document != nil {
             HSplitView {
-                BookView(reader: reader).frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .top) { colors }
-                    .overlay(alignment: .bottom) { wayBack }
+                VStack(spacing: 0) {
+                    PageBar(reader: reader)
+                    BookView(reader: reader).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .top) {
+                            VStack(spacing: 8) {
+                                if reader.aloud.state != .off { ReadAloudControls(aloud: reader.aloud) }
+                                colors
+                            }
+                            .padding(8)
+                        }
+                        .overlay(alignment: .bottom) { wayBack }
+                }
+                .frame(minWidth: 360, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
                 translation.frame(minWidth: 260, idealWidth: 420, maxWidth: .infinity, maxHeight: .infinity).background(.background)
             }
         } else {
@@ -205,7 +218,7 @@ struct ReaderWindow: View {
     @ViewBuilder private var colors: some View {
         if !reader.marks.tool.colors.isEmpty {
             Swatches(colors: reader.marks.tool.colors, chosen: Bindable(reader.marks).color)
-                .padding(8).background(.regularMaterial, in: .capsule).shadow(radius: 2).padding(8)
+                .padding(8).background(.regularMaterial, in: .capsule).shadow(radius: 2)
         }
     }
 
@@ -217,43 +230,6 @@ struct ReaderWindow: View {
                 if let place = reader.ahead.last { Button("\(place.page) ページへ進む", systemImage: "chevron.forward") { reader.goForward() }.help("戻る前の所へ進む (⌘])") }
             }
             .buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 8).background(.regularMaterial, in: .capsule).shadow(radius: 2).padding(12)
-        }
-    }
-
-    @ToolbarContentBuilder private var tools: some ToolbarContent {
-        ToolbarItem {
-            Picker("道具", selection: Bindable(reader.marks).tool) {
-                ForEach(Tool.allCases) { tool in
-                    Label(tool.name, systemImage: tool.symbol).help("\(tool.name) (\(tool.key.uppercased())): \(tool.hint)").tag(tool)
-                }
-            }
-            .pickerStyle(.segmented).labelStyle(.iconOnly).disabled(reader.document == nil)
-        }
-        ToolbarItemGroup {
-            Button("取り消す", systemImage: "arrow.uturn.backward") { reader.marks.undo() }.help("取り消す (⌘Z)").disabled(!reader.marks.canUndo)
-            Button("やり直す", systemImage: "arrow.uturn.forward") { reader.marks.redo() }.help("やり直す (⇧⌘Z)").disabled(!reader.marks.canRedo)
-        }
-        ToolbarItem {
-            let page = reader.content?.number ?? 0, on = reader.marks.bookmarks.contains(page)
-            Button(on ? "しおりを外す" : "しおりを付ける", systemImage: on ? "bookmark.fill" : "bookmark") { reader.marks.toggleBookmark(page) }
-                .help((on ? "しおりを外す" : "しおりを付ける") + " (⌘D)").disabled(reader.content == nil)
-        }
-        ToolbarItemGroup {
-            Menu {
-                Picker("ページの並べ方", selection: Binding(get: { reader.arrangement }, set: { reader.arrange($0) })) {
-                    ForEach(Library.Arrangement.allCases, id: \.self) { Label($0.name, systemImage: $0.symbol) }
-                }
-                .pickerStyle(.inline)
-            } label: { Label("ページの並べ方", systemImage: reader.arrangement.symbol) }
-            .help("ページの並べ方").disabled(reader.document == nil)
-            Button("縮小", systemImage: "minus.magnifyingglass") { reader.view?.smaller() }.help("縮小 (⌘-)").disabled(reader.document == nil)
-            Menu("\(reader.percent)%") {
-                Button("ウィンドウに合わせる") { reader.view?.fitWidth() }
-                Divider()
-                ForEach([50, 75, 100, 125, 150, 200, 300], id: \.self) { percent in Button("\(percent)%") { reader.view?.zoom(toPercent: percent) } }
-            }
-            .help("表示の大きさ").disabled(reader.document == nil)
-            Button("拡大", systemImage: "plus.magnifyingglass") { reader.view?.larger() }.help("拡大 (⌘+)").disabled(reader.document == nil)
         }
     }
 

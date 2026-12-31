@@ -50,8 +50,24 @@ final class PointedPDFView: PDFView {
         beginning = .some(position)
         displayMode = mode(position?.arrangement ?? .continuous)
         self.document = document
+        // Coming from a later page than this book has, PDFKit would know of no current page at all.
+        if let first = document?.page(at: 0) { go(to: first) }
         needsLayout = true
         watch()
+        // A layout asked for while one is going on may never come.
+        begin()
+    }
+
+    /// Goes to where the book was left, once there is room for it.
+    private func begin() {
+        guard beginning != nil, document != nil, bounds.width > 50 else { return }
+        // Once the first layout is over; PDFKit goes to the first page at its end.
+        DispatchQueue.main.async { [self] in
+            guard let position = beginning else { return }
+            beginning = nil
+            if let position { self.position = position }
+            pagesMoved()
+        }
     }
 
     private func watch() {
@@ -82,14 +98,7 @@ final class PointedPDFView: PDFView {
             resizing = nil
             pagesMoved()
         }
-        guard let position = beginning, document != nil, bounds.width > 50 else { return }
-        // Once the first layout is over; PDFKit goes to the first page at its end.
-        DispatchQueue.main.async { [self] in
-            guard beginning != nil else { return }
-            beginning = nil
-            if let position { self.position = position }
-            pagesMoved()
-        }
+        begin()
     }
 
     @objc private func pagesMoved() {
@@ -168,12 +177,17 @@ final class PointedPDFView: PDFView {
     /// Shows words that were found, and leaves the page alone when they are in sight already.
     func reveal(_ hit: Hit) {
         guard let page = document?.page(at: hit.page - 1), let first = boxes(of: hit.range, on: page).first else { return go(to: hit.page) }
+        reveal(first, on: hit.page)
+    }
+
+    func reveal(_ first: CGRect, on number: Int) {
+        guard let page = document?.page(at: number - 1) else { return }
         let box = page.bounds(for: displayBox)
         // Clear of the toolbar above and the buttons below.
         let clear = bounds.insetBy(dx: 0, dy: 60)
         if reader?.content?.pages.contains(page) != true || !(clear.minY...clear.maxY).contains(convert(first, from: page).midY) {
             // With some lines above them, but not so many that the page before counts as the one read.
-            go(to: hit.page, top: max(0, box.maxY - first.maxY - bounds.height / 4 / scaleFactor))
+            go(to: number, top: max(0, box.maxY - first.maxY - bounds.height / 4 / scaleFactor))
         }
         // Sideways, when the page is larger than the window.
         guard let pages = documentView, let scroll = pages.enclosingScrollView else { return }
@@ -397,6 +411,8 @@ final class PointedPDFView: PDFView {
         let selected = currentSelection?.string?.isEmpty == false
         if tool == .highlight, selected { return highlightSelection() }
         guard !selected, let pressedAt, hypot(pressedAt.x - event.locationInWindow.x, pressedAt.y - event.locationInWindow.y) < 3, let (page, point) = place(event) else { return }
+        if let reader, reader.aloud.state != .off, tool == .select, let pressed = self.page(for: convert(event.locationInWindow, from: nil), nearest: false),
+           let sentence = reader.sentence(at: convert(convert(event.locationInWindow, from: nil), to: pressed), on: pressed) { return reader.aloud.go(to: sentence) }
         // Notes lie on top.
         let hit = marks(on: page).filter { $0.touches(point, slack: 3 / scaleFactor) }
         if let mark = hit.last(where: \.isNote) ?? hit.last { edit(mark) }

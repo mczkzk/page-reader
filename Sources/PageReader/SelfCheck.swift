@@ -38,6 +38,7 @@ enum SelfCheck {
             switch part {
             case "find": await checkFinding(reader, book, window, number, asked[2])
             case "pages": await checkPages(reader, book, window, number, asked[2])
+            case "aloud": await checkReadingAloud(reader, book, window, number, asked[2])
             case "backup": await checkBackups(reader, window, wanted, asked[2])
             case "summary", "summary-off": await checkSummary(reader, book, window, number, asked[2], isOff: part == "summary-off")
             case "notes", "notes-off": await checkNotes(reader, book, window, number, asked[2], isOff: part == "notes-off")
