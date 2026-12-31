@@ -1,62 +1,81 @@
-# Page Reader
+<p align="center">
+  <img src="Resources/icon.png" alt="Page Reader" width="128">
+</p>
 
-A Mac app for reading books, English and Japanese, with the translation beside the page. It is
-to take the place of PDF Reader.
+<h1 align="center">Page Reader</h1>
+
+A Mac app for reading books, PDF and Kindle, with the Japanese translation beside the page. Translation, notes, summaries and quick questions run on your own Mac, so the book never leaves it unless you press a button to ask an outside AI.
+
+The interface is in Japanese. It takes the place of [PDF Reader](https://github.com/mczkzk/pdf-reader), and is written anew in Swift.
+
+## Features
+
+- **Translation beside the page** - Sentence by sentence. Pointing at a sentence on either side marks the other. Saved per page, and the rest of the book is translated ahead
+- **Notes on hard English** - Technical terms and difficult words are explained below the paragraph they are in
+- **Chapter summaries** - The chapter being read is summed up above the table of contents
+- **Ask about the page** - Quick questions to the AI on your Mac, about selected words or the page
+- **Ask an outside AI** - Hand a page, several pages or framed parts to ChatGPT, Claude or Gemini as pictures. Only when you press the button
+- **Kindle for Mac** - Translates the page Kindle shows and follows as you turn pages. You pick the Kindle window in macOS's own chooser, so no Screen Recording permission is needed. Pictures and the English text are not saved
+- **Annotations** - Highlighter, pen, sticky notes, eraser, undo and redo, bookmarks, and a list of everything you marked
+- **Reading aloud** - With the Mac's own voices, the sentence being read marked on the page
+- **Getting around** - Search, thumbnails, table of contents, links, going back after a jump, and the page numbers printed in the book
+- **Library** - Books are referenced, not copied. Reading position, backup and restore, and an automatic daily backup
+
+## How local it is
+
+- No telemetry, and no requests of its own to the internet
+- The app itself only talks to [Ollama](https://ollama.com/) at `http://127.0.0.1:11434`. Models that Ollama would run on a server elsewhere are never offered
+- Your library (annotations, translations, summaries) is one SQLite file in `~/Library/Application Support/io.github.mczkzk.page-reader/`
+
+## Setup
+
+**Requirements**: macOS 26 or later, and Xcode with Swift 6
+
+There is no download. Build it on your Mac and copy it to Applications:
 
 ```sh
-./build-app.sh     # .build/Page Reader Dev.app, for trying things out
-./install.sh       # /Applications/Page Reader.app, for reading; raise VERSION first
-swift test         # the library, the number check, telling languages
-swift run -c release Probe columns     # reading and marking a page with two columns
-./check.sh kindle kindle-close "notes 1 9" "summary 1 9" "find 1 9" "marks 1 9" "backup 1 9" "pages 1 9" "aloud 1 9" "ask 1 9" "columns 1 9" "1 3" "2 3"
+./build-app.sh daily
+ditto ".build/Page Reader.app" "/Applications/Page Reader.app"
 ```
 
-The last one works the app as a reader would, with the mouse and the keys, on two books made up on the spot
-(`Sources/Probe/TestBooks.swift`). Leave the Mac alone while it runs.
+With a certificate for development from Apple in your keychain, use `./install.sh` instead. macOS then remembers the permissions of the app from one version to the next.
 
-The two apps are apart on purpose, so that each has only what it needs. "Page Reader Dev" is rebuilt all the
-time, has a library of its own, and needs neither the reader's books nor a certificate. "Page Reader" is signed
-with the certificate for development on this Mac, so macOS remembers what it may do (read an external disk) from
-one version to the next. `install.sh` makes macOS ask for the keychain password: "Allow", not "Always Allow".
+Translation uses macOS itself. Download English and Japanese under System Settings > General > Language & Region > Translation Languages. Notes, summaries and questions need [Ollama](https://ollama.com/) with a model:
 
-The library is `~/Library/Application Support/io.github.mczkzk.page-reader/library.db`. The first start
-copies PDF Reader's library there, which is only read. From then on the two go their own ways.
+```sh
+ollama pull qwen3:8b    # the model the app was built with; any other can be chosen in the AI column
+```
 
-It is backed up into a folder chosen once, at the start and every half hour if something changed: one file a
-day, the newest seven kept (`Backup.swift`, `Backups.swift`). The folder's name is in `backup.json` beside the
-library. Going back to a backup, also one of PDF Reader, first keeps the library as it is in
-`library.before-restore-<time>.bak.db`.
+Reading, searching and annotating work without either.
 
-Kindle for Mac is read in a window of its own (`Sources/PageReader/Kindle/`). What it keeps to:
+### Shortcuts
 
-- Only the Kindle window the reader picked in macOS's own chooser is watched, never the whole screen or
-  another app, and never another window than the one picked. The Screen Recording permission is not asked for.
-- Pictures and the English are not saved, only translations and notes, which quote a few words, found
-  again by a fingerprint of their paragraph.
-- Reading and translating happen on this Mac.
-- The reader can stop it at any time, and it ends when Kindle or the translation is closed. A window that is
-  only hidden looks the same as one its app closed, so out of sight for a minute counts as closed.
-- If Kindle ever hides its pages from this, that is not to be worked around.
+| Key | Action |
+|-----|--------|
+| Cmd+F / Cmd+G | Search / next result |
+| Cmd+Option+G | Go to a page by its number |
+| Cmd+[ / Cmd+] | Back / forward after a jump |
+| Cmd+D | Bookmark the page |
+| Cmd+\ | Left column (library, pages, contents, search, notes) |
+| Cmd+T | Translation column |
+| Cmd+J | AI column |
+| Cmd+Shift+K | Translate the Kindle window |
+| Cmd++ / Cmd+- / Cmd+0 / Cmd+9 | Zoom in / out / 100% / fit the window |
+| Cmd+Z / Cmd+Shift+Z | Undo / redo an annotation |
 
-Technical terms and hard English words are explained below the paragraph they are in, for PDF and Kindle. The
-AI picks the terms. The words are picked by a list of common words (`HardWords.swift`), for a reader who knows
-about 3000, because a small AI picks mostly plain ones. The AI is a model in Ollama on this Mac
-(`LocalAI.swift`); one that would run on a server elsewhere is never used.
+## Development
 
-The chapter being read is summed up above the table of contents, by the same AI, whenever it has nothing to do
-for the page on the screen (`Summary.swift`, `ChapterSummary.swift`). Summaries made by PDF Reader are kept.
+How it is built, checked and put together is in [DEVELOPMENT.md](DEVELOPMENT.md).
 
-A passage can be asked about in two ways (`Conversation.swift`, `AskOutside.swift`). A column of its own (Cmd+J)
-asks the AI on this Mac. The other opens ChatGPT, Claude or Gemini in the browser, only by the reader's click: the
-question is typed in by the link, with the title, the chapter and the words selected, and pictures of the pages are
-copied for the reader to paste. The app sends nothing by itself and has no key.
+## Icon
 
-The translation (Cmd+T) and the AI open and close on their own, each by the button at the end of its row
-(`Columns.swift`). Once the page on the screen is translated, the rest of the book is translated ahead, which can
-be paused (`Ahead.swift`). Closed, nothing is translated.
+An open book with "A" on one page and "あ" on the other. The source is [`Resources/icon.svg`](Resources/icon.svg). The letters are outlines of Noto Sans JP (SIL Open Font License 1.1).
 
-Reading aloud (`ReadAloud.swift`) uses the voices that come with the Mac.
+## License
+
+[MIT](LICENSE), except for the word list.
 
 The word list (`Sources/PageText/Resources/words.txt`) is made from the
 [New General Service List](https://www.newgeneralservicelist.com) by Browne, C., Culligan, B. and Phillips, J.,
-and is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), as theirs is.
+and is under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), as theirs is.
