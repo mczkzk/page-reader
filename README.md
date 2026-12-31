@@ -8,7 +8,7 @@ to take the place of PDF Reader.
 ./install.sh       # /Applications/Page Reader.app, for reading; raise VERSION first
 swift test         # the library, the number check, telling languages
 swift run -c release Probe columns     # reading and marking a page with two columns
-./check.sh kindle kindle-close "notes 1 9" "summary 1 9" "find 1 9" "marks 1 9" "backup 1 9" "pages 1 9" "aloud 1 9" "ask 1 9" "1 3" "2 3"
+./check.sh kindle kindle-close "notes 1 9" "summary 1 9" "find 1 9" "marks 1 9" "backup 1 9" "pages 1 9" "aloud 1 9" "ask 1 9" "columns 1 9" "1 3" "2 3"
 ```
 
 The last one works the app as a reader would, with the mouse and the keys, on two books made up on the spot
@@ -46,10 +46,14 @@ about 3000, because a small AI picks mostly plain ones. The AI is a model in Oll
 The chapter being read is summed up above the table of contents, by the same AI, whenever it has nothing to do
 for the page on the screen (`Summary.swift`, `ChapterSummary.swift`). Summaries made by PDF Reader are kept.
 
-A passage can be asked about in two ways (`Conversation.swift`, `AskOutside.swift`). The line below the translation
+A passage can be asked about in two ways (`Conversation.swift`, `AskOutside.swift`). A column of its own (Cmd+J)
 asks the AI on this Mac. The other opens ChatGPT, Claude or Gemini in the browser, only by the reader's click: the
 question is typed in by the link, with the title, the chapter and the words selected, and pictures of the pages are
 copied for the reader to paste. The app sends nothing by itself and has no key.
+
+The translation (Cmd+T) and the AI open and close on their own, each by the button at the end of its row
+(`Columns.swift`). Once the page on the screen is translated, the rest of the book is translated ahead, which can
+be paused (`Ahead.swift`). Closed, nothing is translated.
 
 Reading aloud (`ReadAloud.swift`) uses the voices that come with the Mac.
 

@@ -21,7 +21,7 @@ extension SelfCheck {
         func onWindow(_ point: CGPoint) -> CGPoint { view.convert(view.convert(point, from: page), to: nil) }
         func send(_ service: AskOutside.Service) {
             opened = nil
-            ask.ask(service, reader.document!, book: reader.book!.title, chapter: reader.chapter?.title, pages: [number], selection: reader.selectedText, withVisual: false)
+            ask.ask(service, reader.document!, book: reader.book!.title, chapter: reader.chapter?.title, pages: ask.what == .several ? ask.picked ?? [] : [number], selection: reader.selectedText, withVisual: false)
         }
 
         // Words selected as the mouse does it.
@@ -44,13 +44,22 @@ extension SelfCheck {
         hand.check("the question goes along in the link", opened?.host == "chatgpt.com" && question.contains(words) && question.contains("Harbor Systems") && question.contains("\(number) ページ"), question)
         let copied = ask.clipboard.data(forType: .png).flatMap(NSBitmapImageRep.init(data:))
         hand.check("the page is copied as a picture", abs(Double(copied?.pixelsWide ?? 0) / Double(copied?.pixelsHigh ?? 1) - box.width / box.height) < 0.01 && copied!.pixelsHigh >= 1900, copied as Any)
-        ask.what = .range
-        (ask.first, ask.last) = (3, 5)
+        ask.what = .several
+        await hand.wait(600)
+        await picture(of: window, to: named("several"))
+        ask.click(9, among: [9, 10], wholeRun: false)
+        ask.click(10, among: ask.picked!, wholeRun: false)
+        hand.check("a click lets a page go", ask.picked == [], ask.picked as Any)
+        ask.click(3, among: ask.picked!, wholeRun: false)
+        ask.click(20, among: ask.picked!, wholeRun: true)
+        hand.check("with Shift all between, up to the most", ask.picked == Array(3...12), ask.picked as Any)
+        ask.picked = [3, 4, 7]
+        await hand.wait(300)
         send(.gemini)
         let files = (ask.clipboard.readObjects(forClasses: [NSURL.self]) as? [URL])?.map(\.lastPathComponent) ?? []
-        hand.check("several pages are copied as files", files == ["01-page-3.png", "02-page-4.png", "03-page-5.png"] && opened?.query == nil, files)
+        hand.check("several pages are copied as files", files == ["01-page-3.png", "02-page-4.png", "03-page-7.png"] && opened?.query == nil, files)
         ask.copyQuestion()
-        hand.check("and the question by itself", ask.clipboard.string(forType: .string)?.contains("3〜5 ページ") == true, ask.clipboard.string(forType: .string) ?? "")
+        hand.check("and the question by itself", ask.clipboard.string(forType: .string)?.contains("3〜4、7 ページ") == true, ask.clipboard.string(forType: .string) ?? "")
         ask.isShown = false
         await hand.wait(400)
 
@@ -72,11 +81,17 @@ extension SelfCheck {
         send(.claude)
         let part = ask.clipboard.data(forType: .png)
         hand.check("only the part is copied", part.flatMap(NSBitmapImageRep.init(data:)).map { abs(Double($0.pixelsWide) / Double($0.pixelsHigh) - 2) < 0.05 } == true)
-        try? part?.write(to: URL(fileURLWithPath: named("part")))
+        reader.framed(.init(page: number - 1, area: CGRect(x: 60, y: 300, width: 90, height: 220)))
+        hand.check("what was asked before is over", ask.asked == nil)
+        hand.check("another goes in the order of the book", ask.parts.map(\.page) == [number - 1, number] && ask.parts.allSatisfy { $0.preview != nil }, ask.parts.map(\.page))
+        await hand.wait(500)
+        await picture(of: window, to: named("parts"))
         ask.close()
         await hand.wait(300)
 
         // The AI on this Mac.
+        reader.showAsking(true)
+        defer { reader.showAsking(false) }
         reader.explainAgain()
         _ = await until(20) { reader.noteWork == .writing }
         let start = Date()
@@ -87,7 +102,7 @@ extension SelfCheck {
         print(String(format: "   after %.1f s:", Date().timeIntervalSince(start)), talk.turns.last?.answer ?? "")
         await hand.wait(300)
         await picture(of: window, to: path)
-        hand.check("then the notes go on", await until(20) { !reader.explained.isEmpty }, reader.noteWork)
+        hand.check("then the notes go on", await until(20) { !reader.explained.isEmpty }, "\(reader.noteWork), open \(reader.isTranslationOpen), page \(reader.content?.number ?? 0)")
         reader.ask("もっと詳しく")
         _ = await until(20) { talk.turns.last?.answer.isEmpty == false }
         talk.stop()

@@ -13,18 +13,20 @@ enum NoteWork: Equatable {
 /// What can be done about the page's translation and notes.
 struct PageMenu<More: View>: View {
     let translateAgain, explainAgain, showNotes: () -> Void
+    var isTranslated = true
     @ViewBuilder var more: More
     @AppStorage(NoteWork.setting) private var isWanted = true
 
     var body: some View {
         Menu("訳と解説", systemImage: "ellipsis.circle") {
-            Button("このページを訳し直す", action: translateAgain)
-            Button("英語の解説を作り直す", action: explainAgain).disabled(!isWanted)
+            Button("このページを訳し直す", action: translateAgain).disabled(!isTranslated)
+            Button("英語の解説を作り直す", action: explainAgain).disabled(!isWanted || !isTranslated)
             Divider()
             Toggle("英語の解説を出す", isOn: $isWanted)
+            Divider()
             more
         }
-        .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("訳し直す、英語の解説")
+        .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("訳し直す、英語の解説、翻訳するかどうか")
         .onChange(of: isWanted) { showNotes() }
     }
 }

@@ -25,6 +25,14 @@ final class Reader {
     private(set) var content: PageContent?
     private(set) var translations: [Sentence: String] = [:]
     private(set) var isTranslating = false
+    /// Remembered apart for books in English and in Japanese, which have nothing to translate.
+    private(set) var isTranslationOpen = true
+    private(set) var isAskingOpen = UserDefaults.standard.bool(forKey: "askingOpen")
+    /// Whether the window has room for the translation and the AI together. Without it, opening one
+    /// closes the other, but only for now.
+    @ObservationIgnored var fitsBoth = true {
+        didSet { if !fitsBoth, isTranslationOpen, isAskingOpen { showAsking(false, isRemembered: false) } }
+    }
     /// A note on hard English and where its words are on the page.
     struct Explained: Equatable {
         let page: Int
@@ -53,13 +61,16 @@ final class Reader {
     /// The words selected on the pages.
     var selectedText: String?
     /// What the left column shows.
-    enum Side: String, CaseIterable { case books = "本棚", contents = "目次", pages = "ページ", marks = "印", find = "検索" }
+    enum Side: String, CaseIterable { case books = "本棚", pages = "ページ", contents = "目次", find = "検索", marks = "メモ" }
     var side = Side.books
     /// The page numbers printed in the book, where they are not what counting gives.
     private(set) var printed: [String]?
     private(set) var thumbnails: Thumbnails?
     /// The reader asked to type a page number.
     var wantsNumber = false
+    var wantsQuestion = false
+    /// Counts the times the left column was asked to open or close.
+    private(set) var leftToggles = 0
     private(set) var chapters: [Chapter] = []
     /// The one being read.
     private(set) var chapter: Chapter?
@@ -82,6 +93,8 @@ final class Reader {
 
     @ObservationIgnored private var library: Library?
     @ObservationIgnored private let translator = Translator()
+    /// The rest of the book, translated ahead.
+    let bookAhead = Ahead()
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var noteTask: Task<Void, Never>?
     /// Notes are still to be written for the page.
@@ -180,13 +193,21 @@ final class Reader {
             }
         }
         arrangement = beginning?.arrangement ?? .continuous
+        isTranslationOpen = wantsTranslation
+        openAhead()
         document = opened
+    }
+
+    /// A book in Japanese has nothing to translate.
+    private func openAhead() {
+        bookAhead.open(library.flatMap { library in book.flatMap { $0.language == .japanese ? nil : .init(book: $0, library: library, translate: translator.translate) } })
     }
 
     private func close() {
         view?.closeEditor()
         savePosition()
         work?.cancel()
+        bookAhead.open(nil)
         noteTask?.cancel()
         wordCounts = nil
         aloud.stop()
@@ -243,8 +264,33 @@ final class Reader {
         guard let book, let pages = content?.pages else { return }
         attempt { try library?.setLanguage(language, of: book.id) }
         refresh()
+        isTranslationOpen = wantsTranslation
+        openAhead()
         content = nil
         show(pages)
+    }
+
+    /// For the pages shown only, against what is so for the book.
+    func setPageLanguage(_ language: Library.Book.Language) {
+        guard let book, let document, let pages = content?.pages else { return }
+        attempt { for page in pages { try library?.setLanguage(language, of: book.id, page: document.index(for: page) + 1) } }
+        content = nil
+        show(pages)
+    }
+
+    private var translationSetting: String { "translationOpen." + (book?.language ?? .english).rawValue }
+    private var wantsTranslation: Bool { UserDefaults.standard.object(forKey: translationSetting) as? Bool ?? (book?.language != .japanese) }
+
+    /// Closed, nothing is translated or explained.
+    func showTranslation(_ isOpen: Bool, isRemembered: Bool = true) {
+        guard isOpen != isTranslationOpen else { return }
+        isTranslationOpen = isOpen
+        if isRemembered { UserDefaults.standard.set(isOpen, forKey: translationSetting) }
+        if isOpen, !fitsBoth { showAsking(false, isRemembered: false) }
+        work?.cancel()
+        isTranslating = false
+        if let content, let book { translate(content, of: book) }
+        explain()
     }
 
     // MARK: Position
@@ -346,10 +392,17 @@ final class Reader {
         opened = kept.union(parents)
     }
 
-    func askForNumber() {
-        side = .pages
-        wantsNumber = true
+    func toggleLeft() { leftToggles += 1 }
+
+    func showAsking(_ isOpen: Bool, isRemembered: Bool = true) {
+        guard isOpen != isAskingOpen else { return }
+        isAskingOpen = isOpen
+        if isRemembered { UserDefaults.standard.set(isOpen, forKey: "askingOpen") }
+        wantsQuestion = isOpen
+        if isOpen, !fitsBoth { showTranslation(false, isRemembered: false) }
     }
+
+    func askForNumber() { wantsNumber = true }
 
     func find(_ step: Int) {
         Task { if let hit = await finder.step(step, from: content?.number ?? 1) { show(hit) } }
@@ -366,7 +419,9 @@ final class Reader {
 
     /// A part of a page was framed to ask an outside AI about.
     func framed(_ part: AskOutside.Part) {
-        if outside.parts.count < AskOutside.most { outside.parts.append(part) }
+        var part = part
+        part.preview = document?.page(at: part.page - 1).flatMap { AskOutside.picture(of: $0, part.area) }.flatMap(NSImage.init(data:))
+        outside.add(part)
         outside.what = .parts
         marks.tool = .select
         outside.isShown = true
@@ -401,7 +456,8 @@ final class Reader {
         work?.cancel()
         pointedAt = nil
         // A Japanese page of an English book is left out.
-        let read = book.language == .japanese ? [] : pages.filter { !isJapanese($0.string ?? "") }
+        let said = (try? library?.pageLanguages(of: book.id)) ?? [:]
+        let read = pages.filter { page in said[document.index(for: page) + 1].map { $0 == .english } ?? (book.language != .japanese && !isJapanese(page.string ?? "")) }
         let paragraphs = (read.isEmpty ? pages : read).flatMap(segments(of:))
         let content = PageContent(pages: pages, number: document.index(for: first) + 1, paragraphs: paragraphs,
                                   places: paragraphs.flatMap(\.sentences).map { sentence in (sentence, document.page(at: sentence.page - 1).map { boxes(of: sentence.range, on: $0) } ?? []) },
@@ -452,7 +508,7 @@ final class Reader {
         (explained, noteWork, pointedNote) = ([], .none, nil)
         // The page on the screen comes before the summary: the AI does one thing at a time.
         summary.hold()
-        guard let content, let book, let document, !content.isJapanese, NoteWork.isWanted else { return rest() }
+        guard let content, let book, let document, !content.isJapanese, isTranslationOpen, NoteWork.isWanted else { return rest() }
         var waiting: [(page: Int, paragraphs: [(index: Int, sentences: [String])])] = []
         for page in Set(content.places.map(\.sentence.page)).sorted() {
             if let saved = (try? library?.notes(of: book.id, page: page)) ?? nil {
@@ -517,8 +573,12 @@ final class Reader {
 
     private func translate(_ content: PageContent, of book: Library.Book) {
         let missing = content.places.map(\.sentence).filter { translations[$0] == nil }
-        isTranslating = !content.isJapanese && !missing.isEmpty
-        guard isTranslating else { return }
+        isTranslating = isTranslationOpen && !content.isJapanese && !missing.isEmpty
+        bookAhead.hold()
+        guard isTranslating else {
+            if isTranslationOpen { bookAhead.goOn(from: content.number) }
+            return
+        }
         work = Task {
             // Pages that only pass by while scrolling are left alone.
             try? await Task.sleep(for: .milliseconds(200))
@@ -536,10 +596,12 @@ final class Reader {
                 } catch {
                     if Task.isCancelled { return }
                     problem = error.localizedDescription
-                    break
+                    isTranslating = false
+                    return
                 }
             }
             isTranslating = false
+            bookAhead.goOn(from: content.number)
         }
     }
 

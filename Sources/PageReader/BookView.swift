@@ -49,6 +49,7 @@ final class PointedPDFView: PDFView {
         layers = [:]
         beginning = .some(position)
         displayMode = mode(position?.arrangement ?? .continuous)
+        linked = []
         self.document = document
         // Coming from a later page than this book has, PDFKit would know of no current page at all.
         if let first = document?.page(at: 0) { go(to: first) }
@@ -67,6 +68,9 @@ final class PointedPDFView: PDFView {
             beginning = nil
             if let position { self.position = position }
             pagesMoved()
+            // The keys act on the pages of a book just opened. Otherwise the window gives them to the
+            // field for the page number, and a key for a tool would be typed into it.
+            window?.makeFirstResponder(self)
         }
     }
 
@@ -119,11 +123,28 @@ final class PointedPDFView: PDFView {
     @objc private func pagesMoved() {
         guard beginning == nil, resizing == nil, let reader, let document, document === reader.document else { return }
         reader.percent = Int((scaleFactor / printedSize * 100).rounded())
+        for page in visiblePages { linkAddresses(on: page) }
         if let page = pageBeingRead {
             let number = document.index(for: page) + 1
             reader.show((displayMode == .twoUp ? spread(of: number, pageCount: document.pageCount) : [number]).compactMap { document.page(at: $0 - 1) })
         }
         reader.moved()
+    }
+
+    private var linked: Set<ObjectIdentifier> = []
+
+    /// Many books only print a web address. Only on the screen: the PDF itself is never changed.
+    private func linkAddresses(on page: PDFPage) {
+        guard linked.insert(ObjectIdentifier(page)).inserted, let text = page.string, text.contains("http") else { return }
+        let made = page.annotations.filter { $0.type == "Link" }.map(\.bounds)
+        for (range, url) in addresses(in: text) {
+            for box in boxes(of: range, on: page) where !made.contains(where: { $0.insetBy(dx: -2, dy: -2).contains(CGPoint(x: box.midX, y: box.midY)) }) {
+                let link = PDFAnnotation(bounds: box, forType: .link, withProperties: nil), border = PDFBorder()
+                border.lineWidth = 0
+                (link.border, link.url) = (border, url)
+                page.addAnnotation(link)
+            }
+        }
     }
 
     private var pageBeingRead: PDFPage? { displayMode == .singlePageContinuous ? page(for: readingLine, nearest: true) : currentPage }
@@ -221,6 +242,11 @@ final class PointedPDFView: PDFView {
         if (1...document.pageCount).contains(next) { go(to: next) }
     }
 
+    func canTurn(by step: Int) -> Bool {
+        guard let document, let first = reader?.content?.number else { return false }
+        return step < 0 ? first > 1 : first + (reader?.content?.pages.count ?? 1) <= document.pageCount
+    }
+
     var turnsPages: Bool { displayMode != .singlePageContinuous }
 
     /// Keeps the same words at the reading line.
@@ -232,7 +258,19 @@ final class PointedPDFView: PDFView {
     }
 
     func zoom(toPercent percent: Int) { zoom { scaleFactor = CGFloat(percent) / 100 * printedSize } }
-    func fitWidth() { zoom { autoScales = true } }
+    /// PDFKit's own way fits the width while scrolling, and the whole page when pages are turned.
+    func fitWidth() { if turnsPages { fit { $0.width / $1.width } } else { fitWindow() } }
+    func fitPage() { if turnsPages { fitWindow() } else { fit { min($0.width / $1.width, $0.height / $1.height) } } }
+    func fitWindow() { zoom { autoScales = true } }
+
+    private func fit(_ scale: (CGSize, CGSize) -> CGFloat) {
+        guard let page = pageBeingRead else { return }
+        let box = page.bounds(for: displayBox), isTurned = page.rotation % 180 != 0, across = displayMode == .twoUp ? 2.0 : 1
+        let size = CGSize(width: (isTurned ? box.height : box.width) * across, height: isTurned ? box.width : box.height)
+        // The gaps around the pages and the scroll bar.
+        let wanted = scale(CGSize(width: bounds.width - 30, height: bounds.height - 20), size)
+        zoom { scaleFactor = min(max(wanted, minScaleFactor), maxScaleFactor) }
+    }
     func larger() { if let next = steps.first(where: { $0 > reader?.percent ?? 100 }) { zoom(toPercent: next) } }
     func smaller() { if let next = steps.last(where: { $0 < reader?.percent ?? 100 }) { zoom(toPercent: next) } }
 
@@ -247,7 +285,7 @@ final class PointedPDFView: PDFView {
             case "+", "=", ";": larger(); return true
             case "-": smaller(); return true
             case "0": zoom(toPercent: 100); return true
-            case "9": fitWidth(); return true
+            case "9": fitWindow(); return true
             default: break
             }
         }

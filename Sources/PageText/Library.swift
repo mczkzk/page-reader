@@ -10,8 +10,11 @@ public final class Library {
         public let id: Int
         public let path: String
         public let title: String
+        public let author: String?
         public let pageCount: Int
         public let language: Language?
+        /// Said by the reader, not guessed.
+        public let isLanguageByReader: Bool
         /// From 0 to 1, `nil` when never opened.
         public let progress: Double?
         /// A picture of the first page, as JPEG.
@@ -80,8 +83,8 @@ public final class Library {
 
     private func migrate() throws {
         let version = Int(try db.rows("PRAGMA user_version")[0][0] ?? "") ?? 0
-        guard [0, 10, 11, 12, 13].contains(version) else {
-            throw DatabaseError(errorDescription: version > 13 ? "この本棚は、新しい版の Page Reader で作られています。" : "PDF Reader を最新の版で一度開いてから、もう一度試してください。")
+        guard [0, 10, 11, 12, 13, 14].contains(version) else {
+            throw DatabaseError(errorDescription: version > 14 ? "この本棚は、新しい版の Page Reader で作られています。" : "PDF Reader を最新の版で一度開いてから、もう一度試してください。")
         }
         try db.together {
             if version == 0 { try db.run(version10) }
@@ -129,17 +132,29 @@ public final class Library {
                 // The first notes were single words, without the explanation. They are written again.
                 try db.run("DELETE FROM page_notes; PRAGMA user_version = 13")
             }
+            if version < 14 {
+                // What the reader said about a single page, against what is so for the book.
+                try db.run("""
+                    CREATE TABLE page_languages (
+                        document_id INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+                        page_number INTEGER NOT NULL CHECK (page_number >= 1),
+                        language    TEXT    NOT NULL CHECK (language IN ('japanese', 'english')),
+                        PRIMARY KEY (document_id, page_number)
+                    );
+                    PRAGMA user_version = 14;
+                    """)
+            }
         }
     }
 
     /// Most recently read first, then newest added.
     public func books() throws -> [Book] {
         try db.rows("""
-            SELECT d.id, d.file_path, d.title, d.page_count, d.language, p.progress, c.image
+            SELECT d.id, d.file_path, d.title, d.page_count, d.language, p.progress, c.image, d.author, d.language_by_reader
             FROM documents d LEFT JOIN reading_progress p ON p.document_id = d.id LEFT JOIN covers c ON c.document_id = d.id
             ORDER BY p.last_read_at IS NULL, p.last_read_at DESC, d.created_at DESC, d.id DESC
             """).map { row in
-            Book(id: Int(row[0]!)!, path: row[1]!, title: row[2]!, pageCount: Int(row[3]!)!, language: row[4].flatMap(Book.Language.init),
+            Book(id: Int(row[0]!)!, path: row[1]!, title: row[2]!, author: row[7].flatMap { $0.isEmpty ? nil : $0 }, pageCount: Int(row[3]!)!, language: row[4].flatMap(Book.Language.init), isLanguageByReader: row[8] == "1",
                  progress: row[5].flatMap(Double.init), cover: row[6].flatMap { $0.split(separator: ",").last }.flatMap { Data(base64Encoded: String($0)) })
         }
     }
@@ -154,12 +169,21 @@ public final class Library {
     /// Removes the book and everything saved about it. The PDF itself is not touched.
     public func remove(_ book: Int) throws { try db.rows("DELETE FROM documents WHERE id = ?", book) }
 
-    /// What is only known once the PDF was opened.
+    /// The pages the reader said something else about than what is so for the book.
+    public func pageLanguages(of book: Int) throws -> [Int: Book.Language] {
+        Dictionary(uniqueKeysWithValues: try db.rows("SELECT page_number, language FROM page_languages WHERE document_id = ?", book).map { (Int($0[0]!)!, Book.Language(rawValue: $0[1]!)!) })
+    }
+
+    public func setLanguage(_ language: Book.Language, of book: Int, page: Int) throws {
+        try db.rows("INSERT INTO page_languages VALUES (?, ?, ?) ON CONFLICT (document_id, page_number) DO UPDATE SET language = excluded.language", book, page, language.rawValue)
+    }
+
     /// As the reader says, not as it was guessed.
     public func setLanguage(_ language: Book.Language, of book: Int) throws {
         try db.rows("UPDATE documents SET language = ?, language_by_reader = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?", language.rawValue, book)
     }
 
+    /// What is only known once the PDF was opened.
     public func describe(_ book: Int, title: String?, author: String?, pageCount: Int, language: Book.Language) throws {
         try db.rows("""
             UPDATE documents SET title = COALESCE(?, title), author = ?, page_count = ?,
@@ -288,3 +312,6 @@ let version10 = """
         zoom_fit TEXT CHECK (zoom_fit IN ('width', 'page')));
     CREATE INDEX idx_reading_progress_last_read_at ON reading_progress (last_read_at);
     """
+
+/// The order to prepare a book in: from the page being read to the end, then what lies before.
+public func pagesAhead(from page: Int, of count: Int) -> [Int] { Array(page...max(page, count)) + Array(1..<max(page, 1)) }

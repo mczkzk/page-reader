@@ -25,6 +25,9 @@ extension SelfCheck {
         if isOff {
             hand.check("without Ollama it is said", await until(10) { if case .failed = summary.work { true } else { false } }, summary.work)
             await picture(of: window, to: path)
+            reader.showAsking(true)
+            await hand.wait(1000)
+            await picture(of: window, to: path.replacingOccurrences(of: ".png", with: "-asking.png"))
             return
         }
         let start = Date()

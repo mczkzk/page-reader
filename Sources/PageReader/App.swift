@@ -39,10 +39,16 @@ struct PageReaderApp: App {
             }
             // The keys are taken by the pages themselves (PointedPDFView), which know "+" on every keyboard.
             CommandGroup(after: .toolbar) {
+                Button(reader.isTranslationOpen ? "訳の欄を閉じる" : "訳の欄を開く") { reader.showTranslation(!reader.isTranslationOpen) }.keyboardShortcut("t").disabled(reader.document == nil)
+                Button(reader.isAskingOpen ? "AI の欄を閉じる" : "AI の欄を開く") { reader.showAsking(!reader.isAskingOpen) }.keyboardShortcut("j").disabled(reader.document == nil)
+                Button("左の欄を開く / 閉じる") { reader.toggleLeft() }.keyboardShortcut("\\")
+                Divider()
                 Button("拡大") { reader.view?.larger() }.keyboardShortcut("+")
                 Button("縮小") { reader.view?.smaller() }.keyboardShortcut("-")
                 Button("実寸 (100%)") { reader.view?.zoom(toPercent: 100) }.keyboardShortcut("0")
-                Button("ウィンドウに合わせる") { reader.view?.fitWidth() }.keyboardShortcut("9")
+                Button("ウィンドウに合わせる") { reader.view?.fitWindow() }.keyboardShortcut("9")
+                Button("幅に合わせる") { reader.view?.fitWidth() }
+                Button("ページ全体") { reader.view?.fitPage() }
                 Divider()
             }
         }
@@ -91,6 +97,8 @@ func press(_ event: NSEvent, _ reader: Reader) -> Bool {
     case .rightArrow: reader.view?.turn(by: 1); return true
     case .pageUp where reader.view?.turnsPages == true: reader.view?.turn(by: -1); return true
     case .pageDown where reader.view?.turnsPages == true: reader.view?.turn(by: 1); return true
+    case .home where reader.view?.turnsPages == true: reader.view?.go(to: 1); return true
+    case .end where reader.view?.turnsPages == true: reader.view?.go(to: reader.document?.pageCount ?? 1); return true
     default: break
     }
     if event.charactersIgnoringModifiers == " ", reader.aloud.state != .off {
@@ -111,6 +119,7 @@ struct ReaderWindow: View {
     @State private var columns = NavigationSplitViewVisibility.automatic
     @State private var keys: Any?
     @State private var adding = false
+    @State private var pagesWidth = 400.0
     @State private var removing: Library.Book?
     @State private var moving: Library.Book?
     @State private var choosingMoved = false
@@ -137,8 +146,7 @@ struct ReaderWindow: View {
             }
             .frame(maxHeight: .infinity)
             .safeAreaInset(edge: .top) {
-                Picker("左の欄", selection: Bindable(reader).side) { ForEach(Reader.Side.allCases, id: \.self) { Text($0.rawValue) } }
-                    .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 10).padding(.bottom, 6)
+                SideTabs(reader: reader)
             }
             .safeAreaInset(edge: .bottom) {
                 if reader.side == .books {
@@ -151,17 +159,16 @@ struct ReaderWindow: View {
                     .buttonStyle(.borderless).padding(8)
                 }
             }
-            .navigationSplitViewColumnWidth(min: 240, ideal: 250)
+            .navigationSplitViewColumnWidth(min: 240, ideal: 260)
         } detail: {
             detail
         }
-        .navigationTitle(reader.book?.title ?? "Page Reader")
-        .navigationSubtitle(reader.content.map { "\($0.number) / \(reader.document?.pageCount ?? 0) ページ" + ((reader.printed?[$0.number - 1]).flatMap { $0.isEmpty ? nil : " (本の番号 \($0))" } ?? "") } ?? "")
+        .navigationTitle(reader.book.map { fitted($0.title, width: pagesWidth - 32 - (columns == .detailOnly ? 130 : 0)) } ?? "Page Reader")
+        .onChange(of: reader.leftToggles) { withAnimation { columns = columns == .detailOnly ? .all : .detailOnly } }
         .onChange(of: reader.finder.focus) {
             columns = .all
             reader.side = .find
         }
-        .onChange(of: reader.wantsNumber) { if reader.wantsNumber { columns = .all } }
         // From the Finder, or dropped on the app's icon.
         .onOpenURL { url in if url.isFileURL { reader.add([url]) } }
         .onAppear {
@@ -177,17 +184,19 @@ struct ReaderWindow: View {
             Task { if let book = reader.books.first(where: { $0.id == id }), id != reader.book?.id { reader.open(book) } }
         })) {
             ForEach(reader.books) { book in
-                BookRow(book: book).tag(book.id).contextMenu {
-                    Button("ファイルを選び直す…") { chooseMoved(book) }
-                    Button("本棚から削除…", role: .destructive) { removing = book }
-                }
+                BookRow(book: book) { actions(book) }.tag(book.id).contextMenu { actions(book) }
             }
         }
     }
 
+    @ViewBuilder private func actions(_ book: Library.Book) -> some View {
+        Button("ファイルを選び直す…") { chooseMoved(book) }
+        Button("本棚から削除…", role: .destructive) { removing = book }
+    }
+
     @ViewBuilder private var detail: some View {
         if reader.document != nil {
-            HSplitView {
+            Columns(reader: reader, pagesWidth: $pagesWidth) {
                 VStack(spacing: 0) {
                     PageBar(reader: reader)
                     BookView(reader: reader).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -200,9 +209,7 @@ struct ReaderWindow: View {
                         }
                         .overlay(alignment: .bottom) { wayBack }
                 }
-                .frame(minWidth: 400, idealWidth: 580, maxWidth: .infinity, maxHeight: .infinity)
-                translation.frame(minWidth: 260, idealWidth: 420, maxWidth: .infinity, maxHeight: .infinity).background(.background)
-            }
+            } translation: { translation } asking: { ConversationView(reader: reader) }
         } else {
             ContentUnavailableView {
                 Label(reader.book?.title ?? "本を選んでください", systemImage: "book")
@@ -281,18 +288,31 @@ struct ReaderWindow: View {
 
     private var translation: some View {
         VStack(spacing: 0) {
-            if reader.content?.isJapanese == false {
-                HStack {
-                    Text("訳").font(.headline)
-                    if reader.isTranslating { ProgressView().controlSize(.small) }
-                    Spacer()
-                    PageMenu(translateAgain: reader.translateAgain, explainAgain: reader.explainAgain, showNotes: reader.explain) {
-                        Divider()
-                        Button("この本は日本語 (訳さない)") { reader.setLanguage(.japanese) }
-                    }
-                }
-                .padding(.horizontal, 14).padding(.top, 10)
+            ColumnHeader(title: "翻訳", symbol: "translate", shortcut: "⌘T") { reader.showTranslation(false) } actions: {
+                if reader.bookAhead.count > 0 { AheadStatus(ahead: reader.bookAhead) }
             }
+            HStack(spacing: 8) {
+                Text(AskOutside.list((reader.content?.pages ?? []).indices.map { (reader.content?.number ?? 1) + $0 }) + " ページ").monospacedDigit().foregroundStyle(.secondary)
+                if reader.isTranslating { ProgressView().controlSize(.mini) }
+                Spacer(minLength: 0)
+                if reader.content?.isJapanese == false {
+                    Button("訳し直す", systemImage: "arrow.clockwise") { reader.translateAgain() }.buttonStyle(.borderless).disabled(reader.isTranslating).help("このページを訳し直す")
+                }
+                PageMenu(translateAgain: reader.translateAgain, explainAgain: reader.explainAgain, showNotes: reader.explain, isTranslated: reader.content?.isJapanese == false) {
+                    // What is so now has a mark, for the page and for the book.
+                    Picker("このページ", selection: Binding(get: { reader.content?.isJapanese == true }, set: { reader.setPageLanguage($0 ? .japanese : .english) })) {
+                        Text("翻訳する").tag(false)
+                        Text("翻訳しない").tag(true)
+                    }
+                    .pickerStyle(.inline)
+                    Picker(reader.book?.isLanguageByReader == true ? "この本 (自分で指定)" : "この本 (自動判定)", selection: Binding(get: { reader.book?.language ?? .english }, set: { reader.setLanguage($0) })) {
+                        Text("英語の本: 翻訳する").tag(Library.Book.Language.english)
+                        Text("日本語の本: 翻訳しない").tag(Library.Book.Language.japanese)
+                    }
+                    .pickerStyle(.inline)
+                }
+            }
+            .font(.callout).padding(.leading, 14).padding(.trailing, 12).padding(.vertical, 6)
             if let problem = reader.marks.problem ?? reader.problem {
                 HStack(alignment: .top) {
                     Text(problem).foregroundStyle(.red).textSelection(.enabled)
@@ -302,16 +322,22 @@ struct ReaderWindow: View {
                 .padding()
             }
             if reader.content?.isJapanese == true {
-                ContentUnavailableView("日本語のページです", systemImage: "character.book.closed.ja", description: Text("訳すものはありません。"))
-                // Only where the whole book was taken for Japanese, not for one page of an English one.
-                if reader.book?.language == .japanese { Button("この本を英語の本として訳す") { reader.setLanguage(.english) }.padding(.bottom, 24) }
+                ContentUnavailableView {
+                    Label("日本語のページです", systemImage: "character.book.closed.ja")
+                } description: {
+                    Text("訳すものはありません。")
+                } actions: {
+                    Button(reader.book?.language == .japanese ? "このページだけ翻訳する" : "それでも翻訳する") { reader.setPageLanguage(.english) }
+                    // Only where the whole book was taken for Japanese, not for one page of an English one.
+                    if reader.book?.language == .japanese { Button("この本を英語の本として訳す") { reader.setLanguage(.english) } }
+                }
+                .frame(maxHeight: .infinity)
             } else if reader.content?.paragraphs.isEmpty == true {
                 ContentUnavailableView("文字のないページです", systemImage: "photo", description: Text("図や写真だけのページや、スキャンしたページは訳せません。"))
             } else {
                 TranslationView(reader: reader)
                 NoteStatus(work: reader.noteWork, retry: reader.explain)
             }
-            if reader.content != nil { ConversationView(reader: reader) }
         }
     }
 }
@@ -329,8 +355,7 @@ struct MarkList: View {
                 if !reader.marks.bookmarks.isEmpty {
                     Section("しおり") {
                         ForEach(reader.marks.bookmarks, id: \.self) { page in
-                            row { Label("\(page) ページ", systemImage: "bookmark.fill") } go: { reader.jump { $0.go(to: page) } }
-                                .contextMenu { Button("しおりを外す") { reader.marks.toggleBookmark(page) } }
+                            BookmarkRow(page: page, title: chapter(at: page, top: .greatestFiniteMagnitude, in: reader.chapters)?.title, go: { reader.jump { $0.go(to: page) } }) { reader.marks.toggleBookmark(page) }
                         }
                     }
                 }
@@ -348,6 +373,36 @@ struct MarkList: View {
 
     private func row(@ViewBuilder _ content: () -> some View, go: @escaping () -> Void) -> some View {
         Button(action: go) { content().frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain)
+    }
+}
+
+/// By the heading the page is under, which says more than its number.
+private struct BookmarkRow: View {
+    let page: Int
+    let title: String?
+    let go, remove: () -> Void
+    @State private var isPointedAt = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: go) {
+                HStack {
+                    Image(systemName: "bookmark.fill").foregroundStyle(.red).frame(width: 20)
+                    Text(title ?? "\(page) ページ").lineLimit(1)
+                    Spacer(minLength: 4)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain).help(title ?? "")
+            // In the place of the number, so that nothing moves.
+            ZStack(alignment: .trailing) {
+                Text("\(page)").foregroundStyle(.secondary).monospacedDigit().opacity(isPointedAt ? 0 : 1)
+                Button("しおりを外す", systemImage: "xmark", action: remove).labelStyle(.iconOnly).buttonStyle(.borderless).help("しおりを外す").opacity(isPointedAt ? 1 : 0)
+            }
+        }
+        .font(.callout)
+        .onHover { isPointedAt = $0 }
+        .contextMenu { Button("しおりを外す", action: remove) }
     }
 }
 
@@ -381,8 +436,10 @@ struct MarkRow: View {
     }
 }
 
-struct BookRow: View {
+struct BookRow<Actions: View>: View {
     let book: Library.Book
+    @ViewBuilder let actions: Actions
+    @State private var isPointedAt = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -392,12 +449,65 @@ struct BookRow: View {
             .frame(width: 36, height: 48)
             VStack(alignment: .leading, spacing: 2) {
                 Text(book.title).lineLimit(2)
+                if let author = book.author { Text(author).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 if book.fileName != book.title { Text(book.fileName).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
-                if let progress = book.progress { Text("\(Int((progress * 100).rounded()))%").font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
+            // In the place of how far it was read, so that nothing moves.
+            ZStack(alignment: .trailing) {
+                if let progress = book.progress { Text("\(Int((progress * 100).rounded()))%").font(.caption).foregroundStyle(.secondary).monospacedDigit().opacity(isPointedAt ? 0 : 1) }
+                Menu { actions } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("この本の操作").accessibilityLabel("「\(book.title)」の操作").opacity(isPointedAt ? 1 : 0)
             }
         }
+        .contentShape(.rect).onHover { isPointedAt = $0 }
         // All of one height, so the list need not measure rows while they change places.
-        .frame(height: 62)
+        .frame(height: 68)
         .help(book.path)
+    }
+}
+
+/// What the left column can show: a picture with its short name, the full name when pointed at.
+struct SideTabs: View {
+    let reader: Reader
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Reader.Side.allCases, id: \.self) { side in
+                let isShown = reader.side == side
+                Button { reader.side = side } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: symbol(side)).font(.system(size: 14)).frame(height: 17)
+                        Text(side.rawValue).font(.system(size: 10))
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 4)
+                    .foregroundStyle(isShown ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .background(.primary.opacity(isShown ? 0.08 : 0), in: .rect(cornerRadius: 7)).contentShape(.rect)
+                }
+                .buttonStyle(.plain).help(name(side)).accessibilityLabel(name(side)).accessibilityAddTraits(isShown ? .isSelected : [])
+                // There is nothing to list or search without a book.
+                .disabled(side != .books && reader.document == nil)
+            }
+        }
+        .padding(.horizontal, 8).padding(.bottom, 6)
+    }
+
+    private func symbol(_ side: Reader.Side) -> String {
+        switch side {
+        case .books: "books.vertical"
+        case .pages: "square.grid.2x2"
+        case .contents: "list.bullet.indent"
+        case .find: "magnifyingglass"
+        case .marks: "square.and.pencil"
+        }
+    }
+
+    private func name(_ side: Reader.Side) -> String {
+        switch side {
+        case .books: "本棚 (登録した本)"
+        case .pages: "ページ一覧"
+        case .contents: "目次"
+        case .find: "この本の中を検索 (⌘F)"
+        case .marks: "しおり、マーカー、付箋の一覧"
+        }
     }
 }

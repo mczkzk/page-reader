@@ -21,6 +21,9 @@ import Testing
     #expect(LocalAI.Listed(name: "big:120b-cloud").runsElsewhere)
     #expect(LocalAI.Listed(name: "small", remote_host: "https://example.com").runsElsewhere)
     #expect(!LocalAI.Listed(name: "small:8b", remote_host: "").runsElsewhere)
+    #expect(LocalAI.pick("b", from: ["a", "b"]) == "b")
+    #expect(LocalAI.pick("gone", from: ["a", "b"]) == "a")
+    #expect(LocalAI.pick("a", from: []) == nil)
 }
 
 @Test func withoutOllamaItIsSaid() async {

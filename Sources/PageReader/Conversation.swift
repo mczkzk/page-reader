@@ -57,33 +57,70 @@ final class Conversation {
     }
 }
 
-/// Below the translation: a line to ask in, and the answers above it once there are any.
+/// A column of its own: the answers, and below them the line to ask in.
 struct ConversationView: View {
     let reader: Reader
     @State private var question = ""
-    @State private var height: CGFloat = 0
+    @FocusState private var isAsking: Bool
+    /// The models on this Mac, `nil` until they are known.
+    @State private var found: Result<[String], Error>?
+    @State private var tries = 0
+    @AppStorage(LocalAI.setting) private var chosen = ""
+
+    private var problem: String? {
+        switch found {
+        case .failure(let error): error.localizedDescription
+        case .success(let models) where models.isEmpty: LocalAI.Problem.noModel.localizedDescription
+        default: nil
+        }
+    }
+    /// What a reader most often wants to know about a few words, one press each.
+    private static let quick = ["何を指してる？", "どういう意味？", "なぜそう言える？"]
     private var talk: Conversation { reader.conversation }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !talk.turns.isEmpty {
-                HStack {
-                    Text("AI の答え").font(.headline)
-                    Text("この Mac の中で答えています").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("閉じる", systemImage: "xmark") { talk.clear() }.labelStyle(.iconOnly).buttonStyle(.borderless).help("やり取りを消して閉じる")
+        VStack(alignment: .leading, spacing: 0) {
+            ColumnHeader(title: "AI", symbol: "bubble.left", shortcut: "⌘J") { reader.showAsking(false) } actions: {}
+            HStack(spacing: 8) {
+                Text("この Mac の AI").fixedSize()
+                if case .success(let models) = found, !models.isEmpty {
+                    // Also the one that writes the notes and the summaries.
+                    Picker("AI モデル", selection: Binding(get: { models.contains(chosen) ? chosen : models[0] }, set: { chosen = $0 })) { ForEach(models, id: \.self) { Text($0) } }
+                        .labelsHidden().help("答える AI のモデル。英語の解説と章の要約にも使います")
                 }
+                Spacer(minLength: 0)
+                Button("やり取りを消す", systemImage: "trash") { talk.clear() }.buttonStyle(PageBarButton()).help("やり取りを消す").disabled(talk.turns.isEmpty)
+            }
+            .font(.callout).padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 6)
+            .task(id: tries) {
+                do { found = .success(try await LocalAI.shared.models()) } catch { if !Task.isCancelled { found = .failure(error) } }
+            }
+            if let problem {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(problem).foregroundStyle(.red)
+                    Text("ollama.com から入れて起動し、ターミナルでモデルを入れてください。例:")
+                    Text("ollama pull qwen3:8b").font(.callout.monospaced()).padding(.horizontal, 8).padding(.vertical, 4).background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 5))
+                    Button("もう一度つなぐ", systemImage: "arrow.clockwise") { tries += 1 }
+                }
+                .font(.callout).textSelection(.enabled).padding(14)
+            }
+            if talk.turns.isEmpty {
+                Text(problem == nil ? "下の欄で、選んだ文字 (なければ今のページ) について聞けます。すべてこの Mac の中で動き、外には何も送りません。章の要約は、左の「目次」にあります。" : "")
+                    .font(.callout).foregroundStyle(.secondary).padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) { ForEach(talk.turns) { TurnView(turn: $0) } }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(14)
                 }
-                .defaultScrollAnchor(.bottom, for: .sizeChanges)
-                .frame(height: min(height, 320))
+                .defaultScrollAnchor(.bottom, for: .sizeChanges).frame(maxHeight: .infinity)
             }
+            VStack(alignment: .leading, spacing: 8) {
             if let selection = reader.selectedText { Text("選んだ文字について: 「\(selection)」").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            if reader.selectedText != nil {
+                HStack(spacing: 6) { ForEach(Self.quick, id: \.self) { asked in Button(asked) { reader.ask(asked) } } }.controlSize(.small).disabled(talk.isWriting)
+            }
             HStack(alignment: .bottom) {
-                TextField("このページについて AI に聞く", text: $question, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder).onSubmit(send)
+                TextField("このページについて AI に聞く", text: $question, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder).focused($isAsking).onSubmit(send)
                 if talk.isWriting {
                     Button("止める", systemImage: "stop.fill") { talk.stop() }.labelStyle(.iconOnly).help("止める")
                 } else {
@@ -91,8 +128,14 @@ struct ConversationView: View {
                 }
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .overlay(alignment: .top) { Divider() }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .overlay(alignment: .top) { Divider() }
+        }
+        .onChange(of: reader.wantsQuestion, initial: true) {
+            guard reader.wantsQuestion else { return }
+            reader.wantsQuestion = false
+            isAsking = true
+        }
     }
 
     private func send() {

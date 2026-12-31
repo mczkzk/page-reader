@@ -19,11 +19,14 @@ enum SelfCheck {
         try? await Task.sleep(for: .seconds(1))
         print("at start: \(describe(reader.view?.position)) in book \(reader.book?.id ?? 0)")
         Task {
-            try? await Task.sleep(for: .seconds(part == "summary" ? 280 : part == "notes" || part == "ask" ? 150 : 40))
+            try? await Task.sleep(for: .seconds(part == "summary" ? 280 : part == "notes" || part == "ask" ? 150 : part == "columns" ? 100 : 40))
             print("FAILED: took too long")
             exit(1)
         }
         guard let wanted = reader.books.first(where: { String($0.id) == asked[0] }) else { print("FAILED: no such book"); exit(1) }
+        // As on the first day, whatever the check before left behind.
+        for language in ["english", "japanese"] { UserDefaults.standard.removeObject(forKey: "translationOpen." + language) }
+        reader.showAsking(false)
         reader.open(wanted)
         try? await Task.sleep(for: .seconds(1))
         guard let window = NSApp.windows.first(where: { $0.contentView.flatMap { find(PointedPDFView.self, in: $0) } != nil }),
@@ -34,12 +37,18 @@ enum SelfCheck {
         reader.arrange(.continuous)
         try? await Task.sleep(for: .milliseconds(500))
         window.makeKeyAndOrderFront(nil)
+        // Someone else using the Mac keeps the window from the front, and then keys and drags fail for no fault of the app.
+        for _ in 0..<20 where !(NSApp.isActive && window.isKeyWindow) { try? await Task.sleep(for: .milliseconds(100)) }
+        if !(NSApp.isActive && window.isKeyWindow) { print("NOT IN FRONT: another app is in use, so keys and drags may fail") }
+        print("keys go to: \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nothing")")
+        if window.firstResponder is NSText { print("FAILED a field takes the keys when a book is opened") }
         if let part {
             switch part {
             case "find": await checkFinding(reader, book, window, number, asked[2])
             case "pages": await checkPages(reader, book, window, number, asked[2])
             case "aloud": await checkReadingAloud(reader, book, window, number, asked[2])
             case "ask": await checkAsking(reader, book, window, number, asked[2])
+            case "columns": await checkColumns(reader, book, window, number, asked[2])
             case "backup": await checkBackups(reader, window, wanted, asked[2])
             case "summary", "summary-off": await checkSummary(reader, book, window, number, asked[2], isOff: part == "summary-off")
             case "notes", "notes-off": await checkNotes(reader, book, window, number, asked[2], isOff: part == "notes-off")

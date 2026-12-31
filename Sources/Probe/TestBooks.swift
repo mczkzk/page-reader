@@ -5,10 +5,10 @@ import PageText
 /// reader's own books. Book 1 is in English, with contents and links; book 2 is in Japanese.
 func makeTestBooks(in folder: URL) throws {
     let library = try Library(path: folder.appendingPathComponent("library.db").path, copying: nil)
-    for (name, pages) in [("Harbor Systems", englishPages()), ("港の本", japanesePages())] {
+    for (name, pages) in [("Harbor Systems, A Field Guide to Queues, Caches, Replicas and Everything Else That Keeps a Small Service Running", englishPages()), ("港の本", japanesePages())] {
         let file = folder.appendingPathComponent(name + ".pdf")
         let book = draw(pages)
-        try (name == "Harbor Systems" ? numbered(book) : book).write(to: file)
+        try (name.hasPrefix("Harbor") ? numbered(book) : book).write(to: file)
         _ = try library.add(path: file.path)
     }
 }
@@ -50,6 +50,8 @@ private func englishPages() -> [Page] {
             pages.append(Page(heading: heading, paragraphs: (0..<7).map { String(format: english[(number * 2 + $0 * (chapter + 1) + $0 / 3) % english.count], places[(number + $0 * 3) % places.count]) }))
         }
     }
+    // Only printed, not made a link.
+    pages[1].paragraphs.append("The whole log is kept at https://example.com/harbor/log.")
     pages[0].links = pages.enumerated().dropFirst().compactMap { number, page in page.heading.map { ($0.title, number + 1) } }
     return pages
 }

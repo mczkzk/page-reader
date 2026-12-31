@@ -49,13 +49,23 @@ public actor LocalAI {
         var runsElsewhere: Bool { remote_host?.isEmpty == false || remote_model?.isEmpty == false || name.hasSuffix("-cloud") || name.hasSuffix(":cloud") }
     }
 
-    /// The first one that runs on this Mac.
-    public func model() async throws -> String {
+    /// Those that run on this Mac.
+    public func models() async throws -> [String] {
         struct Models: Decodable { let models: [Listed]? }
         let found = try JSONDecoder().decode(Models.self, from: try await ask("tags", nil))
-        guard let model = found.models?.first(where: { !$0.runsElsewhere })?.name else { throw Problem.noModel }
+        return found.models?.filter { !$0.runsElsewhere }.map(\.name) ?? []
+    }
+
+    /// Where the reader's choice is kept.
+    public static let setting = "aiModel"
+
+    /// The one the reader chose, or the first where that is not there (any more).
+    public func model() async throws -> String {
+        guard let model = Self.pick(UserDefaults.standard.string(forKey: Self.setting), from: try await models()) else { throw Problem.noModel }
         return model
     }
+
+    static func pick(_ chosen: String?, from models: [String]) -> String? { models.first { $0 == chosen } ?? models.first }
 
     /// Answering right away cut the wait from about 20 seconds to under 1, with no visible loss.
     /// Models that do not think may not accept being told not to, so only the others are.
