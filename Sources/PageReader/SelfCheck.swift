@@ -12,7 +12,7 @@ enum SelfCheck {
         var asked = (ProcessInfo.processInfo.environment["CHECK"] ?? "").split(separator: " ").map(String.init)
         // Whatever happens, what was found so far is written.
         setlinebuf(stdout)
-        if asked.first == "kindle", asked.count == 2 { return await checkKindle(kindle, asked[1]) }
+        if let part = asked.first, part.hasPrefix("kindle"), asked.count == 2 { return await checkKindle(kindle, asked[1], part: part) }
         let part = asked.count == 4 ? asked.removeFirst() : nil
         guard asked.count == 3, let number = Int(asked[1]) else { return }
         guard ProcessInfo.processInfo.environment["LIBRARY"] != nil else { print("FAILED: set LIBRARY"); exit(1) }
@@ -37,6 +37,7 @@ enum SelfCheck {
         if let part {
             switch part {
             case "find": await checkFinding(reader, book, window, number, asked[2])
+            case "backup": await checkBackups(reader, window, wanted, asked[2])
             case "summary", "summary-off": await checkSummary(reader, book, window, number, asked[2], isOff: part == "summary-off")
             case "notes", "notes-off": await checkNotes(reader, book, window, number, asked[2], isOff: part == "notes-off")
             default: await checkMarks(reader, book, window, number, asked[2])

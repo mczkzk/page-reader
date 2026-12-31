@@ -4,17 +4,28 @@ A Mac app for reading books, English and Japanese, with the translation beside t
 to take the place of PDF Reader.
 
 ```sh
-./build-app.sh     # .build/Page Reader.app
+./build-app.sh     # .build/Page Reader Dev.app, for trying things out
+./install.sh       # /Applications/Page Reader.app, for reading; raise VERSION first
 swift test         # the library, the number check, telling languages
 swift run -c release Probe columns     # reading and marking a page with two columns
-./check.sh kindle "notes 2 60" "summary 2 60" "find 2 60" "marks 2 60" "2 150"        # book ids and pages
+./check.sh kindle kindle-close "notes 1 9" "summary 1 9" "find 1 9" "marks 1 9" "backup 1 9" "1 3" "2 3"
 ```
 
-The last one works the app as a reader would, with the mouse and the keys, on a copy of the library.
-Leave the Mac alone while it runs.
+The last one works the app as a reader would, with the mouse and the keys, on two books made up on the spot
+(`Sources/Probe/TestBooks.swift`). Leave the Mac alone while it runs.
+
+The two apps are apart on purpose, so that each has only what it needs. "Page Reader Dev" is rebuilt all the
+time, has a library of its own, and needs neither the reader's books nor a certificate. "Page Reader" is signed
+with the certificate for development on this Mac, so macOS remembers what it may do (read an external disk) from
+one version to the next. `install.sh` makes macOS ask for the keychain password: "Allow", not "Always Allow".
 
 The library is `~/Library/Application Support/io.github.mczkzk.page-reader/library.db`. The first start
 copies PDF Reader's library there, which is only read. From then on the two go their own ways.
+
+It is backed up into a folder chosen once, at the start and every half hour if something changed: one file a
+day, the newest seven kept (`Backup.swift`, `Backups.swift`). The folder's name is in `backup.json` beside the
+library. Going back to a backup, also one of PDF Reader, first keeps the library as it is in
+`library.before-restore-<time>.bak.db`.
 
 Kindle for Mac is read in a window of its own (`Sources/PageReader/Kindle/`). What it keeps to:
 
@@ -23,7 +34,8 @@ Kindle for Mac is read in a window of its own (`Sources/PageReader/Kindle/`). Wh
 - Pictures and the English are not saved, only translations and notes, which quote a few words, found
   again by a fingerprint of their paragraph.
 - Reading and translating happen on this Mac.
-- The reader can stop it at any time, and it ends when Kindle or the translation is closed.
+- The reader can stop it at any time, and it ends when Kindle or the translation is closed. A window that is
+  only hidden looks the same as one its app closed, so out of sight for a minute counts as closed.
 - If Kindle ever hides its pages from this, that is not to be worked around.
 
 Technical terms and hard English words are explained below the paragraph they are in, for PDF and Kindle. The

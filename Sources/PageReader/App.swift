@@ -139,6 +139,8 @@ struct ReaderWindow: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Button("PDF を追加…", systemImage: "plus") { adding = true }
                         KindleButton()
+                        Divider()
+                        BackupBar(reader: reader)
                     }
                     .buttonStyle(.borderless).padding(8)
                 }
@@ -267,6 +269,18 @@ struct ReaderWindow: View {
 
     private func questions(_ view: some View) -> some View {
         view
+            .confirmationDialog("このバックアップに戻しますか？", isPresented: Binding(get: { reader.incoming != nil }, set: { if !$0 { reader.incoming = nil } }), presenting: reader.incoming) { incoming in
+                Button("戻す", role: .destructive) { reader.restore(incoming) }
+                Button("キャンセル", role: .cancel) { incoming.discard() }
+            } message: { incoming in
+                Text("本 \(incoming.books) 冊、マーカー・付箋・しおりなど \(incoming.marks) 個" + (incoming.lastRead.map { "、最後に読んだのは \($0.formatted(date: .long, time: .shortened))" } ?? "") + "。\n今の本棚はこの内容に置き換わります。今の本棚も別のファイルに残すので、あとで元に戻せます。")
+            }
+            .alert("バックアップから戻しました", isPresented: Binding(get: { reader.replaced != nil }, set: { if !$0 { reader.replaced = nil } }), presenting: reader.replaced) { kept in
+                Button("OK") {}
+                Button("Finder で表示") { NSWorkspace.shared.activateFileViewerSelecting([kept]) }
+            } message: { kept in
+                Text("戻す前の本棚は「\(kept.lastPathComponent)」に残してあります。元に戻すときは、「バックアップから戻す」でこのファイルを選んでください。")
+            }
             .confirmationDialog("「\(removing?.title ?? "")」を本棚から削除しますか？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { book in
                 Button("削除", role: .destructive) { reader.remove(book) }
             } message: { _ in

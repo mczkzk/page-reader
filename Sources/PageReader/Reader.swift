@@ -35,6 +35,11 @@ final class Reader {
     }
     private(set) var explained: [Explained] = []
     let summary = ChapterSummary()
+    let backups = Backups()
+    /// A backup the reader is asked about.
+    var incoming: Library.Incoming?
+    /// Where the library is kept that a backup has just replaced.
+    var replaced: URL?
     private(set) var noteWork = NoteWork.none
     /// The note pointed at, by its place in `explained`.
     var pointedNote: Int?
@@ -77,6 +82,7 @@ final class Reader {
         attempt {
             library = try Library()
             books = try library!.books()
+            backups.start(library!)
         }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -86,6 +92,19 @@ final class Reader {
         }
         // Back to the book that was read last.
         if let last = books.first, last.progress != nil, FileManager.default.fileExists(atPath: last.path) { open(last) }
+    }
+
+    // MARK: Backups
+
+    func look(at backup: URL) { attempt { incoming = try library?.look(at: backup) } }
+
+    func restore(_ incoming: Library.Incoming) {
+        // What is open is about the library that goes away.
+        close()
+        attempt { replaced = try library?.restore(incoming) }
+        refresh()
+        backups.forget()
+        if let last = books.first, last.progress != nil, !isMissing(last) { open(last) }
     }
 
     // MARK: Books

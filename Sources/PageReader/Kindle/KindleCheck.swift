@@ -20,7 +20,7 @@ extension SelfCheck {
         }
     }
 
-    static func checkKindle(_ kindle: Kindle, _ path: String) async {
+    static func checkKindle(_ kindle: Kindle, _ path: String, part: String) async {
         guard ProcessInfo.processInfo.environment["LIBRARY"] != nil else { print("FAILED: set LIBRARY"); exit(1) }
         Task {
             try? await Task.sleep(for: .seconds(130))
@@ -34,13 +34,17 @@ extension SelfCheck {
                       "The market opens on Saturday. Everyone brings what is ripe, and the children sell flowers beside the fountain."]
         let pretended = Pretended(frame: CGRect(x: 0, y: 0, width: 760, height: 560))
         pretended.page = first
-        let window = NSWindow(contentRect: pretended.frame, styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.title = "A Garden Book"
-        window.titleVisibility = .hidden
-        window.contentView = pretended
-        window.setFrameOrigin(CGPoint(x: 40, y: 200))
-        window.orderFront(nil)
+        func open() -> NSWindow {
+            let window = NSWindow(contentRect: pretended.frame, styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.title = "A Garden Book"
+            window.titleVisibility = .hidden
+            window.contentView = pretended
+            window.setFrameOrigin(CGPoint(x: 40, y: 200))
+            window.orderFront(nil)
+            return window
+        }
+        var window = open()
 
         func press(_ title: String, in menu: NSMenu?) -> Bool {
             for (i, item) in (menu?.items ?? []).enumerated() {
@@ -84,8 +88,41 @@ extension SelfCheck {
             }
             return false
         }
+        if part == "kindle-close" {
+            // However soon after the beginning.
+            for wait in [0, 50, 100, 200, 400, 800, 1600] {
+                window = open()
+                await hand.wait(700)
+                _ = await watchIt()
+                await hand.wait(wait)
+                window.close()
+                window.contentView = nil
+                window = NSWindow()
+                let start = Date()
+                while kindle.watch.isWatching, Date().timeIntervalSince(start) < 4 { await hand.wait(20) }
+                hand.check("closed after \(wait) ms, it ends", !kindle.watch.isWatching && kindle.watching == .off, kindle.watching)
+                print(String(format: "      in %.1f s", Date().timeIntervalSince(start)))
+                kindle.stop()
+            }
+            // Longer out of sight than the reader's patience, but not when it comes back in time.
+            kindle.watch.patience = 5
+            window = open()
+            await hand.wait(700)
+            _ = await watchIt()
+            await hand.wait(8000)
+            hand.check("a page that never changes stays watched", kindle.watch.isWatching)
+            window.orderOut(nil)
+            await hand.wait(3000)
+            window.orderFront(nil)
+            await hand.wait(4000)
+            hand.check("hidden for a moment, it goes on", kindle.watch.isWatching)
+            window.orderOut(nil)
+            await hand.wait(8000)
+            hand.check("hidden for long, it ends", !kindle.watch.isWatching && kindle.watching == .off, kindle.watching)
+            exit(0)
+        }
         guard await watchIt() else { exit(1) }
-        hand.check("the page is read and translated", await shows("The gardener opens"), "\(kindle.paragraphs) \(kindle.message ?? "")")
+        hand.check("the page is read and translated", await shows("The gardener opens", within: 60), "\(kindle.work) \(kindle.paragraphs) \(kindle.message ?? "")")
         hand.check("word for word, in its paragraphs", kindle.paragraphs.map { letters(of: $0.text) } == first.map(letters), kindle.paragraphs.map(\.text))
         guard kindle.paragraphs.count == 2 else { exit(1) }
         await hand.wait(300)
@@ -164,8 +201,10 @@ extension SelfCheck {
 
         _ = await watchIt()
         _ = await shows("street with what they grow")
+        kindle.watch.patience = 2
         window.close()
-        await hand.wait(2500)
+        await hand.wait(5000)
+        kindle.watch.patience = 60
         hand.check("closing Kindle ends it and says so", !kindle.watch.isWatching && kindle.watching == .off && kindle.message?.contains("読み取りを終えました") == true, "\(kindle.watching) \(kindle.message ?? "")")
         hand.check("with the translation still there", !kindle.paragraphs.isEmpty)
 

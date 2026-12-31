@@ -44,16 +44,22 @@ public final class Library {
 
     private static let support = NSHomeDirectory() + "/Library/Application Support/"
     public static let pdfReader = support + "io.github.mczkzk.pdf-reader/library.db"
-    /// `LIBRARY` lets a check work on a library of its own.
-    public static var standard: String { ProcessInfo.processInfo.environment["LIBRARY"] ?? support + "io.github.mczkzk.page-reader/library.db" }
+    /// Only the app the reader reads with has their books. The one for trying things out, and the
+    /// tools, have a library of their own, and a check is given one by `LIBRARY`.
+    private static var isDaily: Bool { ProcessInfo.processInfo.environment["LIBRARY"] == nil && Bundle.main.bundleIdentifier == "io.github.mczkzk.page-reader" }
+    public static var standard: String { ProcessInfo.processInfo.environment["LIBRARY"] ?? support + (isDaily ? "io.github.mczkzk.page-reader" : "io.github.mczkzk.page-reader.dev") + "/library.db" }
+    /// What a library that is not there yet begins as.
+    public static var beginning: String? { isDaily ? pdfReader : nil }
 
     let db: Database
+    public let path: String
 
     /// Opens the library at `path`. If there is none yet, it is made from the one at `old`, or empty.
-    public init(path: String = Library.standard, copying old: String? = Library.pdfReader) throws {
+    public init(path: String = Library.standard, copying old: String? = Library.beginning) throws {
         // Opening it here would change it to a version PDF Reader refuses.
         precondition(path != Library.pdfReader, "PDF Reader's own library is only copied")
         try Library.copyOnce(old, to: path)
+        self.path = path
         db = try Database(path: path)
         try migrate()
     }

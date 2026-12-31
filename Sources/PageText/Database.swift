@@ -7,7 +7,7 @@ public struct DatabaseError: LocalizedError {
 
 /// The few things needed of SQLite. Values go in and come out as text, numbers or nothing.
 final class Database {
-    private var handle: OpaquePointer?
+    private(set) var handle: OpaquePointer?
 
     init(path: String, readOnly: Bool = false) throws {
         let flags = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
@@ -59,7 +59,7 @@ final class Database {
         }
     }
 
-    private func problem() -> DatabaseError {
+    func problem() -> DatabaseError {
         DatabaseError(errorDescription: "本棚のデータを読み書きできませんでした (\(String(cString: sqlite3_errmsg(handle))))。")
     }
 }

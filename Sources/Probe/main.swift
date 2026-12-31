@@ -120,7 +120,9 @@ func compare(_ name: String, _ pdf: PDFDocument, with file: String) {
 
 // Probe compare <book> <json> | Probe boxes <book> | Probe columns
 let arguments = CommandLine.arguments
-if arguments[1] == "columns" {
+if arguments[1] == "books" {
+    try makeTestBooks(in: URL(fileURLWithPath: arguments[2], isDirectory: true))
+} else if arguments[1] == "columns" {
     let (columns, wanted) = twoColumns()
     let read = segments(of: columns.page(at: 0)!).flatMap(\.sentences).map(\.text).joined(separator: " ")
     print("two columns: read in the right order:", bare(read) == bare(wanted))

@@ -1,21 +1,25 @@
 #!/bin/sh
-# Builds "Page Reader.app" into .build/, signed for this Mac only.
+# Builds the app into .build/. Two apps come out of the same code, so that trying things out never
+# touches the reader's own books:
+#   ./build-app.sh         "Page Reader Dev.app", with a library of its own and no certificate
+#   ./build-app.sh daily   "Page Reader.app", for reading; ./install.sh signs and installs it
 set -e
 cd "$(dirname "$0")"
-swift build -c release --product PageReader
-app=".build/Page Reader.app"
+if [ "$1" = daily ]; then name="Page Reader"; id=io.github.mczkzk.page-reader; else name="Page Reader Dev"; id=io.github.mczkzk.page-reader.dev; fi
+swift build -c release
+app=".build/$name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Sources/PageText/Resources/words.txt "$app/Contents/Resources/"
 cp .build/release/PageReader "$app/Contents/MacOS/PageReader"
-cat > "$app/Contents/Info.plist" <<'P'
+cat > "$app/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>PageReader</string>
-<key>CFBundleIdentifier</key><string>io.github.mczkzk.page-reader</string>
-<key>CFBundleName</key><string>Page Reader</string>
+<key>CFBundleIdentifier</key><string>$id</string>
+<key>CFBundleName</key><string>$name</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.0.1</string>
+<key>CFBundleShortVersionString</key><string>$(cat VERSION)</string>
 <key>CFBundleDevelopmentRegion</key><string>ja</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSHighResolutionCapable</key><true/>

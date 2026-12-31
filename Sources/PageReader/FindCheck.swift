@@ -58,9 +58,10 @@ extension SelfCheck {
             for chapter in chapters {
                 reader.go(to: chapter)
                 let there = view.position, box = document.page(at: chapter.page - 1)!.bounds(for: .cropBox)
-                // The last pages cannot be scrolled up to the line.
+                // The last pages cannot be scrolled up to the line, nor the first one down to it.
                 let pages = view.documentView!, seen = pages.enclosingScrollView!.contentView.bounds
-                let end = pages.isFlipped ? seen.maxY >= pages.frame.maxY - 1 : seen.minY <= 1
+                let top = pages.isFlipped ? seen.minY <= 1 : seen.maxY >= pages.frame.maxY - 1, bottom = pages.isFlipped ? seen.maxY >= pages.frame.maxY - 1 : seen.minY <= 1
+                let end = bottom || top && chapter.page == 1
                 if reader.chapter != chapter || !end && (there?.page != chapter.page || abs(there!.scroll * box.height - chapter.top) > 4) {
                     wrong.append(chapter.id)
                     print("   \(chapter.id) begins on page \(chapter.page) at \(Int(chapter.top)), shown \(describe(there)), marked \(reader.chapter?.id ?? -1)")

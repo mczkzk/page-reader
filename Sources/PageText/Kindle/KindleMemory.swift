@@ -14,7 +14,7 @@ public final class KindleMemory {
     let db: Database
 
     /// If there is none yet, it begins as a copy of PDF Reader's.
-    public init(path: String = KindleMemory.standard, copying old: String? = KindleMemory.pdfReader) throws {
+    public init(path: String = KindleMemory.standard, copying old: String? = Library.beginning == nil ? nil : KindleMemory.pdfReader) throws {
         precondition(path != KindleMemory.pdfReader, "PDF Reader's own file is only copied")
         try Library.copyOnce(old, to: path)
         db = try Database(path: path)

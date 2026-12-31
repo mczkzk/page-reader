@@ -37,9 +37,16 @@ final class KindleWatch: NSObject {
         var picture: CVPixelBuffer?
         /// When the stream last gave any sign of life, with a new picture or without.
         var lastSign = Date()
+        /// When the window was last in sight.
+        var lastSeen = Date()
         var turns = Turns()
     }
     private var running: Running?
+    /// How long the window may be out of sight before the watching ends by itself. A window that is
+    /// gone ends it at once, but one that its app closed and only keeps hidden looks to macOS just
+    /// like one put into the Dock (tried on macOS 27.3), so after a while it counts as closed.
+    var patience: TimeInterval = 60
+    private var guarding: Task<Void, Never>?
     private var answer: CheckedContinuation<SCContentFilter?, Error>?
     private var isObserving = false
 
@@ -102,6 +109,13 @@ final class KindleWatch: NSObject {
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "kindle-window"))
             running = Running(stream: stream)
             try await stream.startCapture()
+            guarding = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard let self, let running = self.running, running.stream === stream else { return }
+                    if Date().timeIntervalSince(running.lastSeen) > self.patience { return self.ended(stream) }
+                }
+            }
         } catch {
             if running?.stream === stream { running = nil }
             putChooserAway()
@@ -119,6 +133,7 @@ final class KindleWatch: NSObject {
     private func end() {
         let stream = running?.stream
         running = nil
+        guarding?.cancel()
         // Stopping one that has already stopped only reports an error.
         stream?.stopCapture { _ in }
     }
@@ -126,10 +141,11 @@ final class KindleWatch: NSObject {
     /// Left active, macOS would go on offering the chooser for this app in the menu bar.
     private func putChooserAway() { if isObserving { SCContentSharingPicker.shared.isActive = false } }
 
-    private func received(_ picture: CVPixelBuffer?, _ sketch: Sketch?, from stream: SCStream) {
+    private func received(_ picture: CVPixelBuffer?, _ sketch: Sketch?, isInSight: Bool, from stream: SCStream) {
         // A stream just replaced or stopped may still deliver what it had under way.
         guard running?.stream === stream else { return }
         running!.lastSign = Date()
+        if isInSight { running!.lastSeen = Date() }
         if let picture { running!.picture = picture }
         if running!.turns.next(sketch) { onTurn() }
     }
@@ -171,12 +187,14 @@ extension KindleWatch: SCContentSharingPickerObserver, SCStreamOutput, SCStreamD
         // Only read from here on, by whoever has it.
         nonisolated(unsafe) let picture = sample.imageBuffer
         let sketch = picture.flatMap(sketch(of:))
-        DispatchQueue.main.async { self.received(picture, sketch, from: stream) }
+        let status = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first?[.status] as? Int
+        let isInSight = status != SCFrameStatus.suspended.rawValue && status != SCFrameStatus.stopped.rawValue
+        DispatchQueue.main.async { self.received(picture, sketch, isInSight: isInSight, from: stream) }
     }
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
         DispatchQueue.main.async { self.ended(stream) }
     }
-    // The watched window was closed. The stream itself would wait for it to come back.
+    // The watched window was closed. Not every macOS says so: see `patience`.
     nonisolated func streamDidBecomeInactive(_ stream: SCStream) {
         DispatchQueue.main.async { self.ended(stream) }
     }
