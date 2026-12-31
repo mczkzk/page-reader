@@ -126,12 +126,25 @@ if arguments[1] == "columns" {
     print("two columns: read in the right order:", bare(read) == bare(wanted))
     checkBoxes("two columns", columns, pages: [1], japanese: false)
 } else {
-    let book = Library()!.books().first { $0.id == Int(arguments[2]) }!
+    let book = try! Library().books().first { $0.id == Int(arguments[2]) }!
     let pdf = PDFDocument(url: URL(fileURLWithPath: book.path))!
-    if arguments[1] == "compare" {
+    if arguments[1] == "reuse" {
+        // How many sentences find a translation made by PDF Reader, on pages that have any.
+        let library = try! Library()
+        var pages = 0, total = 0, found = 0, whole = 0
+        for number in 1...pdf.pageCount {
+            let saved = try! library.translations(of: book.id, page: number)
+            if saved.isEmpty { continue }
+            let sentences = segments(of: pdf.page(at: number - 1)!).flatMap(\.sentences)
+            let here = sentences.filter { saved[sentenceKey($0.text)] != nil }.count
+            pages += 1; total += sentences.count; found += here
+            if here == sentences.count { whole += 1 }
+        }
+        print("book \(book.id): \(found) of \(total) sentences on \(pages) pages have a translation, \(whole) pages whole")
+    } else if arguments[1] == "compare" {
         compare("book \(book.id)", pdf, with: arguments[3])
     } else {
         // Spread over the whole book.
-        checkBoxes("book \(book.id)", pdf, pages: (1...8).map { max(1, pdf.pageCount * $0 / 9) }, japanese: book.isJapanese)
+        checkBoxes("book \(book.id)", pdf, pages: (1...8).map { max(1, pdf.pageCount * $0 / 9) }, japanese: (book.language == .japanese))
     }
 }

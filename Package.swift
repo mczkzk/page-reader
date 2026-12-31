@@ -8,6 +8,7 @@ let package = Package(
         .target(name: "PageText", linkerSettings: [.linkedLibrary("sqlite3")]),
         .executableTarget(name: "PageReader", dependencies: ["PageText"]),
         .executableTarget(name: "Probe", dependencies: ["PageText"]),
+        .testTarget(name: "PageTextTests", dependencies: ["PageText"]),
     ],
     swiftLanguageModes: [.v5]
 )

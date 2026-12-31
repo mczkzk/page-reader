@@ -1,53 +1,216 @@
+import AppKit
 import Observation
 import PageText
 import PDFKit
 
-/// The book that is open: the page being read, its sentences, their translations, and the sentence
-/// pointed at on either side.
+/// The library and the book that is open: the page being read, its sentences, their translations,
+/// and the sentence pointed at on either side.
 @MainActor @Observable
 final class Reader {
     struct PageContent {
         let page: PDFPage
+        let number: Int
         let paragraphs: [Paragraph]
         /// Where each sentence is drawn, in the order of the page.
         let places: [(sentence: Sentence, boxes: [CGRect])]
+        /// In Japanese already, so there is nothing to translate.
+        let isJapanese: Bool
     }
 
-    let books = Library()?.books() ?? []
+    private(set) var books: [Library.Book] = []
+    private(set) var book: Library.Book?
     private(set) var document: PDFDocument?
     private(set) var content: PageContent?
     private(set) var translations: [Sentence: String] = [:]
-    private(set) var problem: String?
-    var book: Library.Book? { didSet { if let book, book != oldValue { open(URL(fileURLWithPath: book.path)) } } }
+    private(set) var isTranslating = false
+    var problem: String?
     var pointedAt: Sentence?
+    /// What the pages show now, as a percentage of the printed size.
+    var percent = 100
+    /// Where to begin when the pages come up.
+    @ObservationIgnored private(set) var beginning: Library.Position?
+    @ObservationIgnored weak var view: PointedPDFView?
 
+    @ObservationIgnored private var library: Library?
     @ObservationIgnored private let translator = Translator()
-    @ObservationIgnored private var saved: [ObjectIdentifier: [Sentence: String]] = [:]
     @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var saving: Task<Void, Never>?
 
-    func open(_ url: URL) {
-        saved = [:]
-        problem = nil
-        document = PDFDocument(url: url)
-        guard let page = document?.page(at: 0) else {
-            content = nil
-            problem = "この PDF は開けませんでした。"
-            return
+    init() {
+        attempt {
+            library = try Library()
+            books = try library!.books()
         }
-        show(page)
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.savePosition() }
+        }
+        // Back to the book that was read last.
+        if let last = books.first, last.progress != nil, FileManager.default.fileExists(atPath: last.path) { open(last) }
     }
 
+    // MARK: Books
+
+    func add(_ urls: [URL]) {
+        var last: Int?
+        for url in urls where url.pathExtension.lowercased() == "pdf" { attempt { last = try library?.add(path: url.path) } }
+        refresh()
+        if let added = books.first(where: { $0.id == last }) { open(added) }
+    }
+
+    func remove(_ book: Library.Book) {
+        if book.id == self.book?.id { close() }
+        attempt { try library?.remove(book.id) }
+        refresh()
+    }
+
+    func isMissing(_ book: Library.Book) -> Bool { !FileManager.default.fileExists(atPath: book.path) }
+
+    /// Whether a file is the one the book was added with, or `nil` when that cannot be told.
+    func isSame(_ url: URL, as book: Library.Book) -> Bool? {
+        guard let known = try? library?.fingerprint(of: book.id) else { return nil }
+        return (try? Library.fingerprint(path: url.path)) == known
+    }
+
+    func move(_ book: Library.Book, to url: URL) {
+        if book.id == self.book?.id { close() }
+        attempt { try library?.move(book.id, to: url.path) }
+        refresh()
+        if let moved = books.first(where: { $0.id == book.id }) { open(moved) }
+    }
+
+    func open(_ book: Library.Book) {
+        guard book.id != self.book?.id || document == nil else { return }
+        close()
+        problem = nil
+        self.book = book
+        guard !isMissing(book) else {
+            problem = "PDF が見つかりません。動かしたか、名前を変えた場合は、選び直してください。\n\(book.path)"
+            return
+        }
+        guard let opened = PDFDocument(url: URL(fileURLWithPath: book.path)), !opened.isLocked, opened.pageCount > 0 else {
+            problem = "この PDF は開けませんでした。壊れているか、パスワードがかかっています。"
+            return
+        }
+        attempt { beginning = try library?.position(in: book.id) }
+        if book.pageCount == 0 || book.language == nil { describe(book, opened) }
+        if book.cover == nil { drawCover(book, opened) }
+        keepFingerprint(book)
+        document = opened
+    }
+
+    private func close() {
+        savePosition()
+        work?.cancel()
+        (book, document, content, beginning, pointedAt) = (nil, nil, nil, nil, nil)
+        translations = [:]
+        isTranslating = false
+    }
+
+    private func refresh() {
+        attempt { books = try library?.books() ?? [] }
+        if let id = book?.id { book = books.first { $0.id == id } }
+    }
+
+    private func describe(_ book: Library.Book, _ pdf: PDFDocument) {
+        let text = { (key: PDFDocumentAttribute) in
+            (pdf.documentAttributes?[key] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        // Often left over from the tool that made the file ("Microsoft Word - draft.docx").
+        let title = text(.titleAttribute).flatMap {
+            $0.range(of: #"\.(pdf|docx?|indd|tex|dvi|ps|pptx?)$|^(untitled|microsoft word)"#, options: [.regularExpression, .caseInsensitive]) == nil ? $0 : nil
+        }
+        let japanese = isJapaneseBook(pagesToSample(pdf.pageCount).map { pdf.page(at: $0 - 1)?.string ?? "" })
+        attempt { try library?.describe(book.id, title: title, author: text(.authorAttribute), pageCount: pdf.pageCount, language: japanese ? .japanese : .english) }
+        refresh()
+    }
+
+    private func drawCover(_ book: Library.Book, _ pdf: PDFDocument) {
+        guard let picture = pdf.page(at: 0)?.thumbnail(of: CGSize(width: 240, height: 320), for: .cropBox).tiffRepresentation,
+              let jpeg = NSBitmapImageRep(data: picture)?.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { return }
+        attempt { try library?.setCover(jpeg, of: book.id) }
+        refresh()
+    }
+
+    private func keepFingerprint(_ book: Library.Book) {
+        guard let library, (try? library.fingerprint(of: book.id)) == .some(nil) else { return }
+        Task {
+            let fingerprint = await Task.detached { try? Library.fingerprint(path: book.path) }.value
+            if let fingerprint { attempt { try library.setFingerprint(fingerprint, of: book.id) } }
+        }
+    }
+
+    // MARK: Position
+
+    /// Called whenever the pages were scrolled or zoomed.
+    func moved() {
+        saving?.cancel()
+        saving = Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            if !Task.isCancelled { savePosition() }
+        }
+    }
+
+    func savePosition() {
+        saving?.cancel()
+        guard let book, let document, let position = view?.position, view?.document === document else { return }
+        attempt { try library?.save(position, in: book.id, pageCount: document.pageCount) }
+        refresh()
+    }
+
+    // MARK: Translation
+
     func show(_ page: PDFPage) {
-        guard page !== content?.page else { return }
+        guard page !== content?.page, let book, let document else { return }
         work?.cancel()
         pointedAt = nil
         let paragraphs = segments(of: page)
-        content = PageContent(page: page, paragraphs: paragraphs, places: paragraphs.flatMap(\.sentences).map { ($0, boxes(of: $0.range, on: page)) })
-        translations = saved[ObjectIdentifier(page)] ?? [:]
+        let content = PageContent(page: page, number: document.index(for: page) + 1, paragraphs: paragraphs,
+                                  places: paragraphs.flatMap(\.sentences).map { ($0, boxes(of: $0.range, on: page)) },
+                                  isJapanese: book.language == .japanese || isJapanese(page.string ?? ""))
+        self.content = content
+        translations = [:]
+        if !content.isJapanese {
+            attempt {
+                let saved = try library?.translations(of: book.id, page: content.number) ?? [:]
+                for (sentence, _) in content.places { translations[sentence] = saved[sentenceKey(sentence.text)]?.text }
+            }
+        }
+        translate(content, of: book)
+    }
+
+    func translateAgain() {
+        guard let content, let book else { return }
+        work?.cancel()
+        attempt { try library?.forgetTranslations(of: book.id, page: content.number) }
+        translations = [:]
+        translate(content, of: book)
+    }
+
+    private func translate(_ content: PageContent, of book: Library.Book) {
+        let missing = content.places.map(\.sentence).filter { translations[$0] == nil }
+        isTranslating = !content.isJapanese && !missing.isEmpty
+        guard isTranslating else { return }
         work = Task {
             // Pages that only pass by while scrolling are left alone.
             try? await Task.sleep(for: .milliseconds(200))
-            await translate(page, paragraphs)
+            for sentence in missing {
+                if Task.isCancelled { return }
+                do {
+                    let translation = try await translator.translate(sentence.text)
+                    // Kept even when the page was turned meanwhile: the work is done. Not when
+                    // the book is gone, or was removed.
+                    if books.contains(where: { $0.id == book.id }) {
+                        attempt { try library?.save(.init(text: translation, model: "macOS"), of: sentence.text, in: book.id, page: content.number) }
+                    }
+                    if Task.isCancelled { return }
+                    translations[sentence] = translation
+                } catch {
+                    if Task.isCancelled { return }
+                    problem = error.localizedDescription
+                    break
+                }
+            }
+            isTranslating = false
         }
     }
 
@@ -57,22 +220,7 @@ final class Reader {
         return content.places.first { $0.boxes.contains { $0.insetBy(dx: -1, dy: -2).contains(point) } }?.sentence
     }
 
-    private func translate(_ page: PDFPage, _ paragraphs: [Paragraph]) async {
-        for sentence in paragraphs.flatMap(\.sentences) where translations[sentence] == nil && !isJapanese(sentence.text) {
-            if Task.isCancelled { return }
-            do {
-                let translation = try await translator.translate(sentence.text)
-                saved[ObjectIdentifier(page), default: [:]][sentence] = translation
-                if Task.isCancelled { return }
-                translations[sentence] = translation
-            } catch {
-                if !Task.isCancelled { problem = error.localizedDescription }
-                return
-            }
-        }
+    private func attempt(_ work: () throws -> Void) {
+        do { try work() } catch { problem = error.localizedDescription }
     }
-}
-
-func isJapanese(_ text: String) -> Bool {
-    text.unicodeScalars.contains { (0x3040...0x30ff).contains($0.value) || (0x4e00...0x9fff).contains($0.value) }
 }

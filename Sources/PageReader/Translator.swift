@@ -1,4 +1,5 @@
 import Foundation
+import PageText
 import Translation
 
 /// The Mac's own translation. Nothing leaves the Mac, and the languages are never downloaded from here.
@@ -26,6 +27,14 @@ actor Translator {
 
     func translate(_ sentence: String) async throws -> String {
         guard await availability.status(from: Locale.Language(identifier: "en"), to: Locale.Language(identifier: "ja")) == .installed else { throw Problem.notInstalled }
+        let first = try await ask(withJapaneseNumbers(sentence))
+        if numbersAgree(sentence, first) { return first }
+        // As it was written: it is seldom the same sentences that go wrong both ways.
+        let second = try await ask(sentence)
+        return numbersAgree(sentence, second) ? second : first
+    }
+
+    private func ask(_ sentence: String) async throws -> String {
         do {
             return try await session.translate(sentence).targetText
         } catch TranslationError.nothingToTranslate {

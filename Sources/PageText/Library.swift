@@ -1,58 +1,230 @@
+import CryptoKit
 import Foundation
-import SQLite3
 
-/// The library of the current app (PDF Reader). Only ever opened for reading.
+/// The books, where the reader is in each, and their translations.
+/// It begins as a copy of PDF Reader's library, so nothing the reader made there is left behind.
+/// The tables are the same up to version 10; PDF Reader's own file is only read, once.
 public final class Library {
     public struct Book: Identifiable, Hashable, Sendable {
+        public enum Language: String, Sendable { case english, japanese }
         public let id: Int
         public let path: String
         public let title: String
-        public let isJapanese: Bool
+        public let pageCount: Int
+        public let language: Language?
+        /// From 0 to 1, `nil` when never opened.
+        public let progress: Double?
+        /// A picture of the first page, as JPEG.
+        public let cover: Data?
+        public var fileName: String { URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent }
     }
 
-    private var db: OpaquePointer?
-
-    public init?() {
-        let path = NSHomeDirectory() + "/Library/Application Support/io.github.mczkzk.pdf-reader/library.db"
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return nil }
-        // The app may be writing just now.
-        sqlite3_busy_timeout(db, 5000)
-    }
-
-    deinit { sqlite3_close(db) }
-
-    public func books() -> [Book] {
-        rows("SELECT id, file_path, title, coalesce(language, '') FROM documents ORDER BY updated_at DESC").map {
-            Book(id: Int($0[0])!, path: $0[1], title: $0[2], isJapanese: $0[3] == "japanese")
+    public struct Position: Equatable, Sendable {
+        public var page: Int
+        /// Where the reading line is on the page, from 0 (top) to 1 (bottom).
+        public var scroll: Double
+        /// 1 is the printed size.
+        public var zoom: Double
+        public var fitsWidth: Bool
+        public init(page: Int, scroll: Double, zoom: Double, fitsWidth: Bool) {
+            (self.page, self.scroll, self.zoom, self.fitsWidth) = (page, scroll, zoom, fitsWidth)
         }
     }
 
-    /// The sentences the current app saved, by page number.
-    public func savedSentences(of book: Int) -> [Int: [[String]]] {
-        struct Saved: Decodable {
-            struct Paragraph: Decodable { let sentences: [Sentence] }
-            struct Sentence: Decodable { let source: String }
-            let paragraphs: [Paragraph]
-        }
-        var pages: [Int: [[String]]] = [:]
-        for row in rows("SELECT page_number, data FROM page_translations WHERE document_id = \(book)") {
-            guard let saved = try? JSONDecoder().decode(Saved.self, from: Data(row[1].utf8)), !saved.paragraphs.isEmpty else { continue }
-            pages[Int(row[0])!] = saved.paragraphs.map { $0.sentences.map(\.source) }
-        }
-        return pages
+    public struct Translation: Equatable, Sendable {
+        public let text: String
+        public let model: String
+        public init(text: String, model: String) { (self.text, self.model) = (text, model) }
     }
 
-    private func rows(_ sql: String) -> [[String]] {
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            NSLog("The library could not be read: %@", String(cString: sqlite3_errmsg(db)))
-            return []
+    private static let support = NSHomeDirectory() + "/Library/Application Support/"
+    public static let pdfReader = support + "io.github.mczkzk.pdf-reader/library.db"
+    /// `LIBRARY` lets a check work on a library of its own.
+    public static var standard: String { ProcessInfo.processInfo.environment["LIBRARY"] ?? support + "io.github.mczkzk.page-reader/library.db" }
+
+    private let db: Database
+
+    /// Opens the library at `path`. If there is none yet, it is made from the one at `old`, or empty.
+    public init(path: String = Library.standard, copying old: String? = Library.pdfReader) throws {
+        // Opening it here would change it to a version PDF Reader refuses.
+        precondition(path != Library.pdfReader, "PDF Reader's own library is only copied")
+        let files = FileManager.default
+        if !files.fileExists(atPath: path) {
+            try files.createDirectory(at: URL(fileURLWithPath: path).deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let old, files.fileExists(atPath: old) {
+                // Under another name until it is whole, so a copy that broke off is never used.
+                let unfinished = path + ".copying-" + UUID().uuidString
+                try Database(path: old, readOnly: true).rows("VACUUM INTO ?", unfinished)
+                try files.moveItem(atPath: unfinished, toPath: path)
+            }
         }
-        defer { sqlite3_finalize(statement) }
-        var result: [[String]] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
-            result.append((0..<sqlite3_column_count(statement)).map { sqlite3_column_text(statement, $0).map { String(cString: $0) } ?? "" })
+        db = try Database(path: path)
+        try migrate()
+    }
+
+    private func migrate() throws {
+        let version = Int(try db.rows("PRAGMA user_version")[0][0] ?? "") ?? 0
+        guard [0, 10, 11].contains(version) else {
+            throw DatabaseError(errorDescription: version > 11 ? "この本棚は、新しい版の Page Reader で作られています。" : "PDF Reader を最新の版で一度開いてから、もう一度試してください。")
         }
-        return result
+        try db.together {
+            if version == 0 { try db.run(version10) }
+            if version < 11 {
+                // By sentence and not by page: a sentence keeps its translation when the way pages
+                // are cut into paragraphs changes, and those of PDF Reader can be used.
+                try db.run("""
+                    CREATE TABLE sentence_translations (
+                        document_id INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+                        page_number INTEGER NOT NULL CHECK (page_number >= 1),
+                        -- The sentence without its spaces (see sentenceKey).
+                        sentence    TEXT    NOT NULL,
+                        translation TEXT    NOT NULL,
+                        model       TEXT    NOT NULL,
+                        created_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                        PRIMARY KEY (document_id, page_number, sentence)
+                    );
+                    """)
+                for row in try db.rows("""
+                    SELECT t.document_id, t.page_number, json_extract(s.value, '$.source'), json_extract(s.value, '$.translation'), t.model, t.created_at
+                    FROM page_translations t, json_each(t.data, '$.paragraphs') p, json_each(p.value, '$.sentences') s
+                    """) {
+                    guard let source = row[2], let translation = row[3], !translation.isEmpty else { continue }
+                    try db.rows("INSERT OR IGNORE INTO sentence_translations VALUES (?, ?, ?, ?, ?, ?)", Int(row[0]!), Int(row[1]!), sentenceKey(source), translation, row[4], row[5])
+                }
+                try db.run("PRAGMA user_version = 11")
+            }
+        }
+    }
+
+    /// Most recently read first, then newest added.
+    public func books() throws -> [Book] {
+        try db.rows("""
+            SELECT d.id, d.file_path, d.title, d.page_count, d.language, p.progress, c.image
+            FROM documents d LEFT JOIN reading_progress p ON p.document_id = d.id LEFT JOIN covers c ON c.document_id = d.id
+            ORDER BY p.last_read_at IS NULL, p.last_read_at DESC, d.created_at DESC, d.id DESC
+            """).map { row in
+            Book(id: Int(row[0]!)!, path: row[1]!, title: row[2]!, pageCount: Int(row[3]!)!, language: row[4].flatMap(Book.Language.init),
+                 progress: row[5].flatMap(Double.init), cover: row[6].flatMap { $0.split(separator: ",").last }.flatMap { Data(base64Encoded: String($0)) })
+        }
+    }
+
+    /// Adding a file that is there already gives the same book, so its notes stay with it.
+    public func add(path: String) throws -> Int {
+        let title = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+        try db.rows("INSERT INTO documents (file_path, title, page_count) VALUES (?, ?, 0) ON CONFLICT (file_path) DO NOTHING", path, title)
+        return Int(try db.rows("SELECT id FROM documents WHERE file_path = ?", path)[0][0]!)!
+    }
+
+    /// Removes the book and everything saved about it. The PDF itself is not touched.
+    public func remove(_ book: Int) throws { try db.rows("DELETE FROM documents WHERE id = ?", book) }
+
+    /// What is only known once the PDF was opened.
+    public func describe(_ book: Int, title: String?, author: String?, pageCount: Int, language: Book.Language) throws {
+        try db.rows("""
+            UPDATE documents SET title = COALESCE(?, title), author = ?, page_count = ?,
+                language = CASE WHEN language_by_reader THEN language ELSE ? END, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE id = ?
+            """, title, author, pageCount, language.rawValue, book)
+    }
+
+    public func setCover(_ jpeg: Data, of book: Int) throws {
+        try db.rows("INSERT OR REPLACE INTO covers (document_id, image) VALUES (?, ?)", book, "data:image/jpeg;base64," + jpeg.base64EncodedString())
+    }
+
+    // The fingerprint of the file's bytes tells whether a file chosen for a book that was moved
+    // is the same one: its notes would lie on the wrong pages of another.
+
+    public func fingerprint(of book: Int) throws -> String? { try db.rows("SELECT content_hash FROM documents WHERE id = ?", book).first?[0] }
+    public func setFingerprint(_ fingerprint: String, of book: Int) throws { try db.rows("UPDATE documents SET content_hash = ? WHERE id = ?", fingerprint, book) }
+    public static func fingerprint(path: String) throws -> String {
+        SHA256.hash(data: try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Points a book at a file that was moved, keeping everything about it.
+    public func move(_ book: Int, to path: String) throws {
+        if let other = try db.rows("SELECT id FROM documents WHERE file_path = ?", path).first?[0], Int(other) != book {
+            throw DatabaseError(errorDescription: "そのファイルは、すでに別の本として本棚にあります。")
+        }
+        try db.together {
+            // Page count 0: looked at again when it is opened, as it may be another edition.
+            try db.rows("UPDATE documents SET file_path = ?, page_count = 0, content_hash = NULL WHERE id = ?", path, book)
+            try db.rows("DELETE FROM covers WHERE document_id = ?", book)
+        }
+    }
+
+    public func position(in book: Int) throws -> Position? {
+        try db.rows("SELECT current_page, scroll_position, zoom_level, zoom_fit FROM reading_progress WHERE document_id = ?", book).first.map {
+            Position(page: Int($0[0]!)!, scroll: Double($0[1]!)!, zoom: Double($0[2]!)!, fitsWidth: $0[3] != nil)
+        }
+    }
+
+    /// Also marks the book as read just now.
+    public func save(_ position: Position, in book: Int, pageCount: Int) throws {
+        let scroll = min(max(position.scroll, 0), 1)
+        try db.rows("""
+            INSERT INTO reading_progress (document_id, current_page, scroll_position, zoom_level, zoom_fit, progress, last_read_at)
+            VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            ON CONFLICT (document_id) DO UPDATE SET current_page = excluded.current_page, scroll_position = excluded.scroll_position,
+                zoom_level = excluded.zoom_level, zoom_fit = excluded.zoom_fit, progress = excluded.progress, last_read_at = excluded.last_read_at
+            """, book, position.page, scroll, position.zoom, position.fitsWidth ? "width" : nil, min(1, (Double(position.page - 1) + scroll) / Double(max(pageCount, 1))))
+    }
+
+    /// The saved translations of a page, by `sentenceKey`.
+    public func translations(of book: Int, page: Int) throws -> [String: Translation] {
+        Dictionary(uniqueKeysWithValues: try db.rows("SELECT sentence, translation, model FROM sentence_translations WHERE document_id = ? AND page_number = ?", book, page).map { ($0[0]!, Translation(text: $0[1]!, model: $0[2]!)) })
+    }
+
+    public func save(_ translation: Translation, of sentence: String, in book: Int, page: Int) throws {
+        try db.rows("INSERT OR REPLACE INTO sentence_translations (document_id, page_number, sentence, translation, model) VALUES (?, ?, ?, ?, ?)", book, page, sentenceKey(sentence), translation.text, translation.model)
+    }
+
+    public func forgetTranslations(of book: Int, page: Int) throws {
+        try db.rows("DELETE FROM sentence_translations WHERE document_id = ? AND page_number = ?", book, page)
     }
 }
+
+/// The same for a sentence however its lines, spaces and joined letters (ﬁ) were read.
+public func sentenceKey(_ sentence: String) -> String {
+    sentence.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
+}
+
+/// The tables as PDF Reader 0.3.0 has them, for a Mac without it.
+let version10 = """
+    CREATE TABLE documents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, file_path TEXT NOT NULL UNIQUE, title TEXT NOT NULL, author TEXT,
+        page_count INTEGER NOT NULL CHECK (page_count >= 0),
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        content_hash TEXT, language TEXT CHECK (language IN ('japanese', 'english')), language_by_reader INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE annotations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+        page_number INTEGER NOT NULL CHECK (page_number >= 1), kind TEXT NOT NULL CHECK (kind IN ('highlight', 'ink', 'note')),
+        color TEXT NOT NULL, data TEXT NOT NULL CHECK (json_valid(data)), text TEXT,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')));
+    CREATE INDEX idx_annotations_document_page ON annotations (document_id, page_number);
+    CREATE TABLE bookmarks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+        page_number INTEGER NOT NULL CHECK (page_number >= 1),
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), UNIQUE (document_id, page_number));
+    CREATE TABLE page_translations (
+        document_id INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE, page_number INTEGER NOT NULL CHECK (page_number >= 1),
+        model TEXT NOT NULL, data TEXT NOT NULL CHECK (json_valid(data)),
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), PRIMARY KEY (document_id, page_number));
+    CREATE TABLE summaries (
+        document_id INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE, first_page INTEGER NOT NULL CHECK (first_page >= 1),
+        last_page INTEGER NOT NULL CHECK (last_page >= first_page), title TEXT NOT NULL, model TEXT NOT NULL, text TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), PRIMARY KEY (document_id, first_page, last_page));
+    CREATE TABLE covers (
+        document_id INTEGER PRIMARY KEY REFERENCES documents (id) ON DELETE CASCADE, image TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')));
+    CREATE TABLE reading_progress (
+        document_id INTEGER PRIMARY KEY REFERENCES documents (id) ON DELETE CASCADE,
+        current_page INTEGER NOT NULL DEFAULT 1 CHECK (current_page >= 1),
+        scroll_position REAL NOT NULL DEFAULT 0 CHECK (scroll_position BETWEEN 0 AND 1),
+        zoom_level REAL NOT NULL DEFAULT 1 CHECK (zoom_level > 0),
+        display_mode TEXT NOT NULL DEFAULT 'continuous' CHECK (display_mode IN ('single', 'continuous', 'spread')),
+        progress REAL NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 1), last_read_at TEXT,
+        zoom_fit TEXT CHECK (zoom_fit IN ('width', 'page')));
+    CREATE INDEX idx_reading_progress_last_read_at ON reading_progress (last_read_at);
+    """

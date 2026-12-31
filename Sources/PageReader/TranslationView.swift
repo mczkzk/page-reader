@@ -31,15 +31,15 @@ final class PointedTextView: NSTextView {
     weak var reader: Reader?
     private(set) var sentenceRanges: [(sentence: Sentence, range: NSRange)] = []
     private var shownPage: ObjectIdentifier?
-    private var shownCount = -1
+    private var shown: [Sentence: String] = [:]
     private var marked: Sentence?
 
     func show(_ content: Reader.PageContent?, _ translations: [Sentence: String]) {
         let page = content.map { ObjectIdentifier($0.page) }
-        guard page != shownPage || translations.count != shownCount else { return }
+        guard page != shownPage || translations != shown else { return }
         let turned = page != shownPage
         shownPage = page
-        shownCount = translations.count
+        shown = translations
         let style = NSMutableParagraphStyle()
         style.lineHeightMultiple = 1.35
         style.paragraphSpacing = 12
@@ -49,11 +49,16 @@ final class PointedTextView: NSTextView {
             for sentence in paragraph.sentences {
                 let translation = translations[sentence]
                 // A sentence still waiting shows its original in gray.
-                let piece = NSAttributedString(string: translation ?? sentence.text + " ", attributes: [
+                let piece = NSMutableAttributedString(string: translation ?? sentence.text + " ", attributes: [
                     .font: NSFont.systemFont(ofSize: 14),
                     .foregroundColor: translation == nil ? NSColor.tertiaryLabelColor : .labelColor,
                     .paragraphStyle: style,
                 ])
+                if let translation, !numbersAgree(sentence.text, translation) {
+                    piece.append(NSAttributedString(string: "(数字は原文で確認)", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.systemOrange, .paragraphStyle: style]))
+                }
+                // Japanese needs no space between sentences, but a web address or a name left in English does.
+                if translation?.last?.isASCII == true { piece.append(NSAttributedString(string: " ", attributes: [.font: NSFont.systemFont(ofSize: 14), .paragraphStyle: style])) }
                 sentenceRanges.append((sentence, NSRange(location: whole.length, length: piece.length)))
                 whole.append(piece)
             }
@@ -88,7 +93,7 @@ final class PointedTextView: NSTextView {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        guard let layoutManager, let textContainer, let reader else { return }
+        guard let layoutManager, let textContainer, let reader, layoutManager.numberOfGlyphs > 0 else { return }
         var point = convert(event.locationInWindow, from: nil)
         point.x -= textContainerOrigin.x
         point.y -= textContainerOrigin.y
