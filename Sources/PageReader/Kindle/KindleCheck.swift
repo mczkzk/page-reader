@@ -111,11 +111,16 @@ extension SelfCheck {
             _ = await watchIt()
             await hand.wait(8000)
             hand.check("a page that never changes stays watched", kindle.watch.isWatching)
-            window.orderOut(nil)
-            await hand.wait(3000)
-            window.orderFront(nil)
-            await hand.wait(4000)
-            hand.check("hidden for a moment, it goes on", kindle.watch.isWatching)
+            for (how, hide, show) in [("hidden", { window.orderOut(nil) }, { window.orderFront(nil) }), ("in the Dock", { window.miniaturize(nil) }, { window.deminiaturize(nil) })] as [(String, () -> Void, () -> Void)] {
+                hide()
+                await hand.wait(3000)
+                show()
+                // With another app over the whole screen, or another desktop shown, it stays out of sight, and then it is right to end.
+                var seen = 0
+                for _ in 0..<40 { await hand.wait(100); if window.isOnActiveSpace && window.isVisible { seen += 1 } }
+                if seen < 30 { print("NOT IN SIGHT: the window could not be shown again, so what follows may fail") }
+                hand.check("\(how) for a moment, it goes on", kindle.watch.isWatching)
+            }
             window.orderOut(nil)
             await hand.wait(8000)
             hand.check("hidden for long, it ends", !kindle.watch.isWatching && kindle.watching == .off, kindle.watching)
