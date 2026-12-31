@@ -7,7 +7,7 @@ to take the place of PDF Reader.
 ./build-app.sh     # .build/Page Reader.app
 swift test         # the library, the number check, telling languages
 swift run -c release Probe columns     # reading and marking a page with two columns
-./check.sh kindle "find 2 60" "marks 2 60" "2 150"        # book ids and pages
+./check.sh kindle "notes 2 60" "find 2 60" "marks 2 60" "2 150"        # book ids and pages
 ```
 
 The last one works the app as a reader would, with the mouse and the keys, on a copy of the library.
@@ -20,7 +20,17 @@ Kindle for Mac is read in a window of its own (`Sources/PageReader/Kindle/`). Wh
 
 - Only the Kindle window the reader picked in macOS's own chooser is watched, never the whole screen or
   another app, and never another window than the one picked. The Screen Recording permission is not asked for.
-- Pictures and the English are not saved, only translations, found again by a fingerprint of their paragraph.
+- Pictures and the English are not saved, only translations and notes on single words, found again by a
+  fingerprint of their paragraph.
 - Reading and translating happen on this Mac.
 - The reader can stop it at any time, and it ends when Kindle or the translation is closed.
 - If Kindle ever hides its pages from this, that is not to be worked around.
+
+Hard English words are explained beside PDF and Kindle pages: the meaning in that sentence and an easier
+English word. Which words is decided by a list of common words (`HardWords.swift`), for a reader who knows
+about 3000, and only the explaining is left to the AI, a model in Ollama on this Mac (`LocalAI.swift`). A
+model that would run on a server elsewhere is never used.
+
+The word list (`Sources/PageText/Resources/words.txt`) is made from the
+[New General Service List](https://www.newgeneralservicelist.com) by Browne, C., Culligan, B. and Phillips, J.,
+and is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), as theirs is.

@@ -23,7 +23,7 @@ extension SelfCheck {
     static func checkKindle(_ kindle: Kindle, _ path: String) async {
         guard ProcessInfo.processInfo.environment["LIBRARY"] != nil else { print("FAILED: set LIBRARY"); exit(1) }
         Task {
-            try? await Task.sleep(for: .seconds(55))
+            try? await Task.sleep(for: .seconds(100))
             print("FAILED: took too long:", kindle.work, kindle.watching, kindle.message ?? "")
             exit(1)
         }
@@ -107,6 +107,17 @@ extension SelfCheck {
         hand.check("a turned page is followed", await shows("street with what they grow"), kindle.paragraphs.map(\.text))
         hand.check("the sentence that began on the page before is whole", kindle.page?.fromPrevious == true && kindle.paragraphs[0].sentences[0].hasPrefix("Most of them began"), kindle.paragraphs.map(\.text))
         await hand.wait(300)
+        let waiting = Date()
+        while kindle.noteWork == .none && kindle.notes.values.allSatisfy(\.isEmpty) || kindle.noteWork == .writing, Date().timeIntervalSince(waiting) < 30 { await hand.wait(50) }
+        print(String(format: "   notes on the page after %.1f s", Date().timeIntervalSince(waiting)))
+        hand.check("the notes are written to the end", kindle.noteWork == .none, kindle.noteWork)
+        let notes = kindle.notes
+        print("   notes:", notes.sorted { $0.key < $1.key }.flatMap(\.value).map(\.expression).joined(separator: ", "), kindle.noteWork)
+        hand.check("hard words are explained below their paragraph", !words.notePlaces.isEmpty && words.notePlaces.allSatisfy { $0.words != nil }, notes)
+        if let note = words.notePlaces.first, let wanted = note.words {
+            words.mouseMoved(with: move(to: words.convert(words.place(ofLetterAt: note.note.location + 1)!, to: nil), beside))
+            hand.check("pointing at a note marks its words", words.isMarked(note.note) && words.isMarked(wanted))
+        }
         await picture(of: beside, to: path.replacingOccurrences(of: ".png", with: "-second.png"))
 
         pretended.page = first
@@ -116,6 +127,11 @@ extension SelfCheck {
         hand.check("a page seen before", await shows("street with what they grow"))
         pretended.page = first
         hand.check("and another", await shows("The gardener opens"))
+        pretended.page = second
+        _ = await shows("street with what they grow")
+        hand.check("and the notes are there at once", kindle.notes == notes, kindle.notes)
+        pretended.page = first
+        _ = await shows("The gardener opens")
         hand.check("are not translated again", kindle.asked == asked, kindle.asked - asked)
         kindle.again()
         await hand.wait(300)
@@ -163,7 +179,8 @@ extension SelfCheck {
         let folder = URL(fileURLWithPath: KindleMemory.standard).deletingLastPathComponent()
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         let kept = files.filter { $0.lastPathComponent.hasPrefix("kindle-translations.db") }.compactMap { try? Data(contentsOf: $0) }
-        hand.check("the English is not saved", !kept.isEmpty && !kept.contains { $0.range(of: Data("gardener".utf8)) != nil || $0.range(of: Data("fountain".utf8)) != nil })
+        // Notes quote the words they are about, and nothing around them.
+        hand.check("the English is not saved", !kept.isEmpty && !kept.contains { $0.range(of: Data("gardener opens".utf8)) != nil || $0.range(of: Data("the fountain".utf8)) != nil })
         NSApp.terminate(nil)
     }
 }

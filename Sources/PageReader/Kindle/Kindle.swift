@@ -33,6 +33,9 @@ final class Kindle {
     /// The page that is shown, `nil` before the first.
     private(set) var page: WholePage?
     private(set) var message: String?
+    /// The notes on hard English, by paragraph.
+    private(set) var notes: [Int: [Note]] = [:]
+    private(set) var noteWork = NoteWork.none
     /// Goes up with every new page.
     private(set) var turn = 0
     /// The paragraphs showing only their translation.
@@ -43,6 +46,7 @@ final class Kindle {
     // Without the file, translations are only remembered until the app quits.
     @ObservationIgnored private let memory = (try? KindleMemory()) ?? (try? KindleMemory(path: ":memory:", copying: nil))
     @ObservationIgnored private var job: Task<Void, Never>?
+    @ObservationIgnored private var noteTask: Task<Void, Never>?
     /// Tells a look at the page from later ones, which are the ones that count.
     @ObservationIgnored private var lastLook = 0
     @ObservationIgnored private var lastRead: ReadPage?
@@ -132,6 +136,7 @@ final class Kindle {
         turn += 1
         paragraphs = page.texts.map { text in Paragraph(text, fresh ? nil : (try? memory?.recall(text)) ?? nil) }
         work = paragraphs.contains { $0.translations.contains(nil) } ? .translating : .none
+        defer { explain() }
         guard work == .translating else { return }
         job = Task {
             do {
@@ -153,6 +158,48 @@ final class Kindle {
                 message = error.localizedDescription
             }
             work = .none
+        }
+    }
+
+    /// Writes the notes on the page again.
+    func explainAgain() { explain(fresh: true) }
+
+    /// Shows the notes on every paragraph, and writes those that are not there yet.
+    func explain(fresh: Bool = false) {
+        noteTask?.cancel()
+        (notes, noteWork) = ([:], .none)
+        guard NoteWork.isWanted else { return }
+        let paragraphs = paragraphs
+        for (i, paragraph) in paragraphs.enumerated() where !fresh { notes[i] = (try? memory?.notes(on: paragraph.text)) ?? nil }
+        let waiting = paragraphs.indices.filter { notes[$0] == nil }
+        guard !waiting.isEmpty else { return }
+        let translating = work == .translating ? job : nil
+        noteTask = Task {
+            // The translation comes first, and pages only passed by are left alone.
+            await translating?.value
+            try? await Task.sleep(for: .milliseconds(800))
+            if Task.isCancelled { return }
+            do {
+                var model = "none"
+                for i in waiting {
+                    let picks = HardWords.pick(from: paragraphs[i].sentences, most: 3)
+                    var written: [Note] = []
+                    if !picks.isEmpty {
+                        if noteWork != .writing {
+                            noteWork = .writing
+                            model = try await LocalAI.shared.model()
+                        }
+                        try await LocalAI.shared.explain(picks, model: model) { note in
+                            guard !Task.isCancelled else { return }
+                            written.append(note)
+                            notes[i] = written
+                        }
+                    }
+                    if Task.isCancelled { return }
+                    try? memory?.keep(written, on: paragraphs[i].text, model: model)
+                }
+                noteWork = .none
+            } catch { if !Task.isCancelled { noteWork = .failed(error.localizedDescription) } }
         }
     }
 }

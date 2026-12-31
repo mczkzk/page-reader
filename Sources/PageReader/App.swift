@@ -287,7 +287,7 @@ struct ReaderWindow: View {
                     Text("訳").font(.headline)
                     if reader.isTranslating { ProgressView().controlSize(.small) }
                     Spacer()
-                    Button("訳し直す", systemImage: "arrow.clockwise") { reader.translateAgain() }.labelStyle(.iconOnly).buttonStyle(.borderless).help("このページを訳し直す")
+                    PageMenu(translateAgain: reader.translateAgain, explainAgain: reader.explainAgain, showNotes: reader.explain)
                 }
                 .padding(.horizontal, 14).padding(.top, 10)
             }
@@ -305,6 +305,7 @@ struct ReaderWindow: View {
                 ContentUnavailableView("文字のないページです", systemImage: "photo", description: Text("図や写真だけのページや、スキャンしたページは訳せません。"))
             } else {
                 TranslationView(reader: reader)
+                NoteStatus(work: reader.noteWork, retry: reader.explain)
             }
         }
     }

@@ -142,6 +142,21 @@ if arguments[1] == "columns" {
         }
         let chapters = contents(of: pdf)
         print("   contents: \(chapters.count) entries, depth \(chapters.map(\.depth).max() ?? 0), with a place on the page: \(chapters.filter { $0.top > 0 }.count)")
+    } else if arguments[1] == "hard" {
+        let start = Date(), counts = HardWords.counts(in: (0..<pdf.pageCount).map { pdf.page(at: $0)!.string ?? "" })
+        print(String(format: "counted in %.1f s; met again and again:", Date().timeIntervalSince(start)), counts.filter { $0.value >= 12 }.sorted { $0.value > $1.value }.prefix(40).map(\.key).joined(separator: ", "))
+        for number in arguments.dropFirst(3).compactMap({ Int($0) }) {
+            print("page \(number):", HardWords.pick(from: segments(of: pdf.page(at: number - 1)!).flatMap { $0.sentences.map(\.text) }, most: 8, counts: counts).map(\.expression).joined(separator: ", "))
+        }
+    } else if arguments[1] == "notes" {
+        // How long the reader waits for the first note on a page, and for all of them.
+        let model = try await LocalAI.shared.model()
+        for number in arguments.dropFirst(3).compactMap({ Int($0) }) {
+            let picks = HardWords.pick(from: segments(of: pdf.page(at: number - 1)!).flatMap { $0.sentences.map(\.text) }, most: 8), start = Date()
+            print("page \(number), \(model)")
+            try await LocalAI.shared.explain(picks, model: model) { print(String(format: "  %5.1f s  %@ … %@  %@", Date().timeIntervalSince(start), $0.expression, $0.meaning, $0.explanation)) }
+            print(String(format: "  %5.1f s  the end", Date().timeIntervalSince(start)))
+        }
     } else if arguments[1] == "reuse" {
         // How many sentences find a translation made by PDF Reader, on pages that have any.
         let library = try! Library()

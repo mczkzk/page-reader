@@ -80,12 +80,13 @@ private func temporary() -> String { NSTemporaryDirectory() + "page-reader-test-
         INSERT INTO documents (id, file_path, title, page_count) VALUES (4, '/b.pdf', 'B', 3);
         INSERT INTO annotations (document_id, page_number, kind, color, data) VALUES (4, 2, 'note', 'yellow', '{"x":1,"y":2}');
         INSERT INTO page_translations (document_id, page_number, model, data) VALUES
-            (4, 2, 'qwen3:8b', '{"paragraphs":[{"sentences":[{"start":0,"end":5,"source":"The ﬁrst cat.","translation":"最初の猫。"}]},{"sentences":[{"start":6,"end":9,"source":"Two.","translation":"二。"}]}]}'),
+            (4, 2, 'qwen3:8b', '{"paragraphs":[{"sentences":[{"start":0,"end":5,"source":"The ﬁrst cat.","translation":"最初の猫。"}]},{"sentences":[{"start":6,"end":9,"source":"Two.","translation":"二。"}]}],"notes":[{"expression":"first","meaning":"最初の","explanation":"","start":4,"end":9}]}'),
             (4, 3, 'qwen3:8b', '{"paragraphs":[],"alreadyJapanese":true}');
         """)
     let library = try Library(path: new, copying: old)
     #expect(try library.books().map(\.id) == [4])
     #expect(try library.translations(of: 4, page: 2) == [sentenceKey("The first cat."): .init(text: "最初の猫。", model: "qwen3:8b"), "Two.": .init(text: "二。", model: "qwen3:8b")])
+    #expect(try library.notes(of: 4, page: 2) == nil, "those of PDF Reader are not used")
     #expect(try Database(path: new).rows("SELECT count(*) FROM annotations")[0][0] == "1")
     try library.remove(4)
     #expect(try db.rows("SELECT count(*) FROM documents")[0][0] == "1")

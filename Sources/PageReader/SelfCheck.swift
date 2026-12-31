@@ -19,7 +19,7 @@ enum SelfCheck {
         try? await Task.sleep(for: .seconds(1))
         print("at start: \(describe(reader.view?.position)) in book \(reader.book?.id ?? 0)")
         Task {
-            try? await Task.sleep(for: .seconds(40))
+            try? await Task.sleep(for: .seconds(part == "notes" ? 90 : 40))
             print("FAILED: took too long")
             exit(1)
         }
@@ -35,7 +35,11 @@ enum SelfCheck {
         try? await Task.sleep(for: .milliseconds(500))
         window.makeKeyAndOrderFront(nil)
         if let part {
-            if part == "find" { await checkFinding(reader, book, window, number, asked[2]) } else { await checkMarks(reader, book, window, number, asked[2]) }
+            switch part {
+            case "find": await checkFinding(reader, book, window, number, asked[2])
+            case "notes", "notes-off": await checkNotes(reader, book, window, number, asked[2], isOff: part == "notes-off")
+            default: await checkMarks(reader, book, window, number, asked[2])
+            }
             return NSApp.terminate(nil)
         }
         let start = Date()

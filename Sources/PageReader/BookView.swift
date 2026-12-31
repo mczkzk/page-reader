@@ -22,7 +22,7 @@ struct BookView: NSViewRepresentable {
 
     func updateNSView(_ view: PointedPDFView, context: Context) {
         if view.document !== reader.document { view.open(reader.document, at: reader.beginning) }
-        view.mark(reader.pointedAt)
+        view.mark(reader.markedOnPage)
         view.show(reader.marks.all)
         view.showFound(reader.finder.hits, now: reader.finder.now)
         view.tool = reader.marks.tool
@@ -36,7 +36,7 @@ private let steps = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 2
 final class PointedPDFView: PDFView {
     weak var reader: Reader?
     let links = Links()
-    private var marked: Sentence?
+    private var marked: (page: Int, boxes: [CGRect])?
     /// Where to begin, until the pages are laid out. Nothing is saved before that.
     private var beginning: Library.Position??
 
@@ -247,12 +247,12 @@ final class PointedPDFView: PDFView {
         reader?.pointedAt = nil
     }
 
-    func mark(_ sentence: Sentence?) {
-        guard sentence != marked else { return }
-        marked = sentence
+    func mark(_ place: (page: Int, boxes: [CGRect])?) {
+        guard place?.page != marked?.page || place?.boxes != marked?.boxes else { return }
+        marked = place
         for layer in layers.values { layer.boxes = [] }
-        guard let sentence, let page = document?.page(at: sentence.page - 1) else { return }
-        layer(for: page).boxes = reader?.content?.places.first { $0.sentence == sentence }?.boxes ?? []
+        guard let place, let page = document?.page(at: place.page - 1) else { return }
+        layer(for: page).boxes = place.boxes
     }
 
     // MARK: Words looked for

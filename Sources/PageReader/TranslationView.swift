@@ -14,8 +14,9 @@ struct TranslationView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let text = scroll.documentView as? PointedTextView else { return }
-        text.show(reader.content, reader.translations)
+        text.show(reader.content, reader.translations, reader.explained)
         text.mark(reader.pointedAt)
+        text.markNote(reader.pointedNote)
     }
 }
 
@@ -24,11 +25,15 @@ final class PointedTextView: PointableTextView {
     private(set) var sentenceRanges: [(sentence: Sentence, range: NSRange)] = []
     private var shownPage: [PDFPage]?
     private var shown: [Sentence: String] = [:]
+    private(set) var noteRanges: [NSRange] = []
+    private var shownNotes: [Reader.Explained] = []
+    private var markedNote: Int?
     private var marked: Sentence?
 
-    func show(_ content: Reader.PageContent?, _ translations: [Sentence: String]) {
+    func show(_ content: Reader.PageContent?, _ translations: [Sentence: String], _ notes: [Reader.Explained]) {
         let page = content?.pages
-        guard page != shownPage || translations != shown else { return }
+        guard page != shownPage || translations != shown || notes != shownNotes else { return }
+        shownNotes = notes
         let turned = page != shownPage
         shownPage = page
         shown = translations
@@ -56,8 +61,17 @@ final class PointedTextView: PointableTextView {
             }
             whole.append(NSAttributedString(string: "\n", attributes: [.paragraphStyle: style]))
         }
+        noteRanges = []
+        if !notes.isEmpty {
+            whole.append(NSAttributedString(string: "英語の表現\n", attributes: [.font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style]))
+        }
+        for explained in notes {
+            let written = explained.note.written(indent: 0)
+            noteRanges.append(NSRange(location: whole.length, length: written.length - 1))
+            whole.append(written)
+        }
         textStorage?.setAttributedString(whole)
-        marked = nil
+        (marked, markedNote) = (nil, nil)
         if turned { scroll(.zero) }
     }
 
@@ -79,5 +93,13 @@ final class PointedTextView: PointableTextView {
     override func point(at index: Int?) {
         let sentence = index.flatMap { index in sentenceRanges.first { NSLocationInRange(index, $0.range) }?.sentence }
         if sentence != reader?.pointedAt { reader?.pointedAt = sentence }
+        let note = index.flatMap { index in noteRanges.firstIndex { NSLocationInRange(index, $0) } }
+        if note != reader?.pointedNote { reader?.pointedNote = note }
+    }
+
+    func markNote(_ note: Int?) {
+        guard note != markedNote else { return }
+        markedNote = note
+        if let note, noteRanges.indices.contains(note) { mark([noteRanges[note]]) } else if marked == nil { mark([NSRange]()) }
     }
 }

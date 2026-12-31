@@ -74,8 +74,8 @@ public final class Library {
 
     private func migrate() throws {
         let version = Int(try db.rows("PRAGMA user_version")[0][0] ?? "") ?? 0
-        guard [0, 10, 11].contains(version) else {
-            throw DatabaseError(errorDescription: version > 11 ? "この本棚は、新しい版の Page Reader で作られています。" : "PDF Reader を最新の版で一度開いてから、もう一度試してください。")
+        guard [0, 10, 11, 12].contains(version) else {
+            throw DatabaseError(errorDescription: version > 12 ? "この本棚は、新しい版の Page Reader で作られています。" : "PDF Reader を最新の版で一度開いてから、もう一度試してください。")
         }
         try db.together {
             if version == 0 { try db.run(version10) }
@@ -102,6 +102,22 @@ public final class Library {
                     try db.rows("INSERT OR IGNORE INTO sentence_translations VALUES (?, ?, ?, ?, ?, ?)", Int(row[0]!), Int(row[1]!), sentenceKey(source), translation, row[4], row[5])
                 }
                 try db.run("PRAGMA user_version = 11")
+            }
+            if version < 12 {
+                // PDF Reader's notes stay where they are, with its translations, and are not used: the
+                // AI chose the words itself there, and mostly chose plain ones.
+                try db.run("""
+                    CREATE TABLE page_notes (
+                        document_id INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+                        page_number INTEGER NOT NULL CHECK (page_number >= 1),
+                        -- [{"expression", "meaning", "explanation"}, ...], empty when nothing was hard.
+                        notes       TEXT    NOT NULL CHECK (json_valid(notes)),
+                        model       TEXT    NOT NULL,
+                        created_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+                        PRIMARY KEY (document_id, page_number)
+                    );
+                    PRAGMA user_version = 12;
+                    """)
             }
         }
     }
@@ -139,6 +155,17 @@ public final class Library {
 
     public func setCover(_ jpeg: Data, of book: Int) throws {
         try db.rows("INSERT OR REPLACE INTO covers (document_id, image) VALUES (?, ?)", book, "data:image/jpeg;base64," + jpeg.base64EncodedString())
+    }
+
+    /// The notes on a page's hard English, or `nil` if none were written yet.
+    public func notes(of book: Int, page: Int) throws -> [Note]? {
+        try db.rows("SELECT notes FROM page_notes WHERE document_id = ? AND page_number = ?", book, page).first?[0].flatMap { try? JSONDecoder().decode([Note].self, from: Data($0.utf8)) }
+    }
+
+    public func forgetNotes(of book: Int, page: Int) throws { try db.rows("DELETE FROM page_notes WHERE document_id = ? AND page_number = ?", book, page) }
+
+    public func save(_ notes: [Note], of book: Int, page: Int, model: String) throws {
+        try db.rows("INSERT OR REPLACE INTO page_notes (document_id, page_number, notes, model) VALUES (?, ?, ?, ?)", book, page, String(decoding: JSONEncoder().encode(notes), as: UTF8.self), model)
     }
 
     // The fingerprint of the file's bytes tells whether a file chosen for a book that was moved

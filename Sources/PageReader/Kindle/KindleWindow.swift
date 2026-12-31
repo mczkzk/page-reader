@@ -19,7 +19,7 @@ struct KindleWindow: View {
                     Text("接続中: \(title.isEmpty ? "Kindle" : title)").lineLimit(1).help(title)
                     if kindle.work == .translating { ProgressView().controlSize(.mini) }
                     Spacer()
-                    Button("訳し直す", systemImage: "arrow.clockwise") { kindle.again() }.labelStyle(.iconOnly).help("今のページを読み取り直して、訳し直す").disabled(kindle.work != .none)
+                    PageMenu(translateAgain: kindle.again, explainAgain: kindle.explainAgain, showNotes: { kindle.explain() }).disabled(kindle.work != .none)
                     Button("停止", systemImage: "stop.fill") { kindle.stop() }.help("Kindle の読み取りをやめる")
                 }
                 .font(.callout).padding(10)
@@ -45,6 +45,7 @@ struct KindleWindow: View {
                 Text("このページには、読み取れる文字がありませんでした。").foregroundStyle(.secondary).padding()
             }
             KindleText(kindle: kindle).frame(maxWidth: .infinity, maxHeight: .infinity)
+            NoteStatus(work: kindle.noteWork) { kindle.explain() }
         }
         .frame(minWidth: 320, minHeight: 360)
         .background(.background)
@@ -66,7 +67,7 @@ struct KindleText: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        (scroll.documentView as? KindleTextView)?.show(kindle.paragraphs, kindle.page, closed: kindle.closed, turn: kindle.turn)
+        (scroll.documentView as? KindleTextView)?.show(kindle.paragraphs, kindle.page, kindle.notes, closed: kindle.closed, turn: kindle.turn)
     }
 }
 
@@ -74,15 +75,17 @@ final class KindleTextView: PointableTextView {
     struct Place: Hashable { let paragraph, sentence: Int }
     weak var kindle: Kindle?
     private(set) var places: [(place: Place, range: NSRange)] = []
-    private var shown: (paragraphs: [Kindle.Paragraph], closed: Set<Int>, turn: Int)?
-    private(set) var pointed: Place?
+    /// Each note, and the words that it is about in the English above it.
+    private(set) var notePlaces: [(paragraph: Int, note: NSRange, words: NSRange?)] = []
+    private var shown: (paragraphs: [Kindle.Paragraph], notes: [Int: [Note]], closed: Set<Int>, turn: Int)?
+    private var pointed: [NSRange] = []
 
-    func show(_ paragraphs: [Kindle.Paragraph], _ page: WholePage?, closed: Set<Int>, turn: Int) {
-        guard shown == nil || shown! != (paragraphs, closed, turn) else { return }
+    func show(_ paragraphs: [Kindle.Paragraph], _ page: WholePage?, _ notes: [Int: [Note]], closed: Set<Int>, turn: Int) {
+        guard shown == nil || shown! != (paragraphs, notes, closed, turn) else { return }
         let turned = shown?.turn != turn
-        shown = (paragraphs, closed, turn)
+        shown = (paragraphs, notes, closed, turn)
         let whole = NSMutableAttributedString()
-        places = []
+        (places, notePlaces) = ([], [])
         func style(indent: CGFloat, after: CGFloat) -> NSParagraphStyle {
             let style = NSMutableParagraphStyle()
             (style.lineHeightMultiple, style.paragraphSpacing, style.firstLineHeadIndent, style.headIndent) = (1.3, after, indent, indent)
@@ -108,23 +111,38 @@ final class KindleTextView: PointableTextView {
             add("\n", 14, .labelColor, first)
             // Until it is translated, the English stands in its place already.
             guard isOpen, !isWaiting else { continue }
+            let start = whole.length
             for (j, sentence) in paragraph.sentences.enumerated() { add(sentence + " ", 12, .secondaryLabelColor, below, Place(paragraph: i, sentence: j)) }
+            let english = SearchText(whole.attributedSubstring(from: NSRange(location: start, length: whole.length - start)).string)
             add("\n", 12, .labelColor, below)
+            for note in notes[i] ?? [] {
+                let written = note.written(indent: 12)
+                let words = english.ranges(of: SearchText(note.expression)).first.map { NSRange(location: start + $0.location, length: $0.length) }
+                notePlaces.append((i, NSRange(location: whole.length, length: written.length - 1), words))
+                whole.append(written)
+            }
         }
         if page?.intoNext == true { add("↓ 次のページへ続く文を、つなげて訳しています\n", 11, .secondaryLabelColor, plain) }
         textStorage?.setAttributedString(whole)
-        pointed = nil
+        pointed = []
         // A new page is read from its beginning.
         if turned { scroll(.zero) }
     }
 
     override func point(at index: Int?) {
-        let place = index.flatMap { index in places.first { NSLocationInRange(index, $0.range) }?.place }
-        guard place != pointed else { return }
-        pointed = place
-        // On the translation alone a mark would mean nothing.
-        let ranges = places.filter { $0.place == place }.map(\.range)
-        mark(ranges.count > 1 ? ranges : [])
+        var ranges: [NSRange] = []
+        if let index {
+            if let place = places.first(where: { NSLocationInRange(index, $0.range) })?.place {
+                ranges = places.filter { $0.place == place }.map(\.range)
+                // On the translation alone a mark would mean nothing.
+                if ranges.count < 2 { ranges = [] }
+            } else if let place = notePlaces.first(where: { NSLocationInRange(index, $0.note) }) {
+                ranges = [place.note] + (place.words.map { [$0] } ?? [])
+            }
+        }
+        guard ranges != pointed else { return }
+        pointed = ranges
+        mark(ranges)
     }
 
     /// A click closes or opens the English of a paragraph.
