@@ -3,19 +3,19 @@ import Observation
 import PageText
 
 enum Tool: String, CaseIterable, Identifiable {
-    case select, highlight, pen, note, eraser
+    case select, highlight, pen, note, eraser, frame
 
     var id: Self { self }
-    var name: String { ["選択", "マーカー", "ペン", "付箋", "消しゴム"][index] }
-    var hint: String { ["文字を選んでコピー", "文字をなぞって色を付ける", "手書き", "ページをクリックして貼る", "印をクリックかなぞって消す"][index] }
-    var symbol: String { ["cursorarrow", "highlighter", "pencil.tip", "note.text", "eraser"][index] }
-    var key: String { ["v", "h", "p", "n", "e"][index] }
+    var name: String { ["選択", "マーカー", "ペン", "付箋", "消しゴム", "囲んで聞く"][index] }
+    var hint: String { ["文字を選んでコピー", "文字をなぞって色を付ける", "手書き", "ページをクリックして貼る", "印をクリックかなぞって消す", "図や文を囲んで、外部の AI に聞く"][index] }
+    var symbol: String { ["cursorarrow", "highlighter", "pencil.tip", "note.text", "eraser", "rectangle.dashed"][index] }
+    var key: String { ["v", "h", "p", "n", "e", "c"][index] }
     /// Empty for the tools that leave nothing on the page.
     var colors: [String] {
         switch self {
         case .highlight, .note: ["#facc15", "#4ade80", "#f472b6", "#60a5fa"]
         case .pen: ["#dc2626", "#2563eb", "#111827", "#16a34a"]
-        case .select, .eraser: []
+        case .select, .eraser, .frame: []
         }
     }
     private var index: Int { Self.allCases.firstIndex(of: self)! }

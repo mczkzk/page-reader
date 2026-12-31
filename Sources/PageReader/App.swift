@@ -12,7 +12,7 @@ struct PageReaderApp: App {
             ReaderWindow(reader: reader)
                 .task { await SelfCheck.runIfAsked(reader, kindle) }
         }
-        .defaultSize(width: 1280, height: 860)
+        .defaultSize(width: 1400, height: 900)
         .commands {
             CommandGroup(after: .newItem) { KindleButton().keyboardShortcut("k", modifiers: [.command, .shift]) }
             CommandGroup(replacing: .undoRedo) {
@@ -200,7 +200,7 @@ struct ReaderWindow: View {
                         }
                         .overlay(alignment: .bottom) { wayBack }
                 }
-                .frame(minWidth: 360, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 400, idealWidth: 580, maxWidth: .infinity, maxHeight: .infinity)
                 translation.frame(minWidth: 260, idealWidth: 420, maxWidth: .infinity, maxHeight: .infinity).background(.background)
             }
         } else {
@@ -311,6 +311,7 @@ struct ReaderWindow: View {
                 TranslationView(reader: reader)
                 NoteStatus(work: reader.noteWork, retry: reader.explain)
             }
+            if reader.content != nil { ConversationView(reader: reader) }
         }
     }
 }

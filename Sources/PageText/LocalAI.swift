@@ -117,6 +117,45 @@ public actor LocalAI {
         return answer
     }
 
+    // MARK: Questions
+
+    public struct Message: Sendable {
+        let role, content: String
+        public init(role: String, content: String) { (self.role, self.content) = (role, content) }
+    }
+
+    /// Answers in Japanese, piece by piece as it is written.
+    public func converse(_ messages: [Message], model: String, found: @MainActor (String) -> Void) async throws {
+        let system = """
+            You are a reading assistant inside a book reader. Always answer in Japanese, in plain words a non-specialist can follow. Keep technical terms in their original language and add a short Japanese explanation the first time they appear. Use only the text you are given and general knowledge; say so when the text does not contain the answer. Write plain text with short paragraphs or simple "- " lists. No tables.
+            """
+        var body: [String: Any] = [
+            "model": model,
+            "messages": ([Message(role: "system", content: system)] + messages).map { ["role": $0.role, "content": $0.content] },
+            // Room for the page, the questions before, and the answer.
+            "options": ["num_ctx": 16384, "temperature": 0.3, "num_predict": 1500],
+        ]
+        if await canThink(model) { body["think"] = false }
+        do {
+            let (bytes, response) = try await session.bytes(for: request("chat", body))
+            let isRight = (response as? HTTPURLResponse)?.statusCode == 200
+            for try await line in bytes.lines {
+                guard isRight else { throw Problem.refused(String(line.prefix(200))) }
+                let piece = try JSONDecoder().decode(Piece.self, from: Data(line.utf8))
+                if let error = piece.error { throw Problem.refused(error) }
+                if let content = piece.message?.content, !content.isEmpty { await found(content) }
+            }
+            try Task.checkCancellation()
+            guard isRight else { throw Problem.refused("答えが途中で終わりました") }
+        } catch let error as URLError { throw Self.readable(error) }
+    }
+
+    private struct Piece: Decodable {
+        struct Message: Decodable { let content: String? }
+        let message: Message?
+        let error: String?
+    }
+
     // MARK: Notes
 
     /// Explains in Japanese what a learner may not know in some paragraphs, each given as its
@@ -192,11 +231,6 @@ public actor LocalAI {
         ]
         if await canThink(model) { body["think"] = false }
 
-        struct Piece: Decodable {
-            struct Message: Decodable { let content: String? }
-            let message: Message?
-            let error: String?
-        }
         var answer = NoteStream(), begun = ""
         do {
             let (bytes, response) = try await session.bytes(for: request("chat", body, format: format))

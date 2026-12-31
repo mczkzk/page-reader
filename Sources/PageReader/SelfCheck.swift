@@ -19,7 +19,7 @@ enum SelfCheck {
         try? await Task.sleep(for: .seconds(1))
         print("at start: \(describe(reader.view?.position)) in book \(reader.book?.id ?? 0)")
         Task {
-            try? await Task.sleep(for: .seconds(part == "summary" ? 280 : part == "notes" ? 110 : 40))
+            try? await Task.sleep(for: .seconds(part == "summary" ? 280 : part == "notes" || part == "ask" ? 150 : 40))
             print("FAILED: took too long")
             exit(1)
         }
@@ -39,6 +39,7 @@ enum SelfCheck {
             case "find": await checkFinding(reader, book, window, number, asked[2])
             case "pages": await checkPages(reader, book, window, number, asked[2])
             case "aloud": await checkReadingAloud(reader, book, window, number, asked[2])
+            case "ask": await checkAsking(reader, book, window, number, asked[2])
             case "backup": await checkBackups(reader, window, wanted, asked[2])
             case "summary", "summary-off": await checkSummary(reader, book, window, number, asked[2], isOff: part == "summary-off")
             case "notes", "notes-off": await checkNotes(reader, book, window, number, asked[2], isOff: part == "notes-off")
@@ -97,10 +98,11 @@ enum SelfCheck {
     static func picture(of window: NSWindow, to path: String) async {
         do {
             guard let own = try await SCShareableContent.currentProcess.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else { return print("FAILED: no picture") }
-            let settings = SCStreamConfiguration()
-            settings.width = Int(window.frame.width)
-            settings.height = Int(window.frame.height)
-            let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: own), configuration: settings)
+            let settings = SCStreamConfiguration(), filter = SCContentFilter(desktopIndependentWindow: own)
+            // A small window comes along with the one it belongs to.
+            settings.width = Int(filter.contentRect.width)
+            settings.height = Int(filter.contentRect.height)
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: settings)
             try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         } catch { print("FAILED: no picture:", error.localizedDescription) }
     }

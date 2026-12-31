@@ -75,6 +75,7 @@ final class PointedPDFView: PDFView {
         center.removeObserver(self)
         center.addObserver(self, selector: #selector(pagesMoved), name: .PDFViewScaleChanged, object: self)
         center.addObserver(self, selector: #selector(pagesMoved), name: .PDFViewPageChanged, object: self)
+        center.addObserver(self, selector: #selector(selected), name: .PDFViewSelectionChanged, object: self)
         // PDFKit makes another one for another arrangement.
         guard let clip = documentView?.enclosingScrollView?.contentView else { return }
         clip.postsBoundsChangedNotifications = true
@@ -99,6 +100,20 @@ final class PointedPDFView: PDFView {
             pagesMoved()
         }
         begin()
+    }
+
+    @objc private func selected() {
+        let words = currentSelection?.string.map(joined).flatMap { $0.isEmpty ? nil : $0 }
+        if words != reader?.selectedText { reader?.selectedText = words }
+    }
+
+    /// The selected words in 【】, with some of the page before and after them.
+    var selectionAround: String? {
+        guard let selection = currentSelection, let page = selection.pages.first, let text = page.string as NSString?, selection.numberOfTextRanges(on: page) > 0 else { return nil }
+        let range = selection.range(at: 0, on: page)
+        guard range.length > 0, NSMaxRange(range) <= text.length else { return nil }
+        let from = max(0, range.location - 200), to = min(text.length, NSMaxRange(range) + 200)
+        return joined(text.substring(with: NSRange(location: from, length: range.location - from)) + "【" + text.substring(with: range) + "】" + text.substring(with: NSRange(location: NSMaxRange(range), length: to - NSMaxRange(range))))
     }
 
     @objc private func pagesMoved() {
@@ -322,12 +337,14 @@ final class PointedPDFView: PDFView {
     var tool = Tool.select {
         didSet {
             guard tool != oldValue else { return }
-            stroke = nil
+            (stroke, frameStart) = (nil, nil)
             if tool != .highlight, tool != .select { clearSelection() }
             window?.invalidateCursorRects(for: self)
         }
     }
     private var stroke: (page: PDFPage, mark: Mark)?
+    /// Where a part being framed was begun, in the page's own points.
+    private var frameStart: (page: PDFPage, point: CGPoint)?
     private var pressedAt: CGPoint?
     /// Where the reader was when a link was pressed.
     private var pressedLinkFrom: Library.Position?
@@ -343,7 +360,7 @@ final class PointedPDFView: PDFView {
     }
 
     // Pen, note and eraser take the mouse themselves; PDFKit would select words with it.
-    private var takesMouse: Bool { [.pen, .note, .eraser].contains(tool) }
+    private var takesMouse: Bool { [.pen, .note, .eraser, .frame].contains(tool) }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
@@ -373,13 +390,23 @@ final class PointedPDFView: PDFView {
             if let note = marks(on: page).last(where: { $0.isNote && $0.touches(point, slack: 0) }) { return edit(note) }
             let half = Mark.noteSize / 2
             if let note = reader.marks.add(Mark(page: number(of: page), color: reader.marks.color, shape: .note(CGPoint(x: point.x - half, y: point.y - half)), text: "")) { edit(note) }
+        case .frame:
+            let point = convert(event.locationInWindow, from: nil)
+            if let page = self.page(for: point, nearest: false) { frameStart = (page, convert(point, to: page)) }
         case .select, .highlight: break
         }
+    }
+
+    private func framed(_ event: NSEvent) -> CGRect? {
+        guard let (page, start) = frameStart else { return nil }
+        let end = convert(convert(event.locationInWindow, from: nil), to: page)
+        return CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y)).intersection(page.bounds(for: displayBox))
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard takesMouse else { return super.mouseDragged(with: event) }
         if tool == .eraser, let (page, point) = place(event) { erase(at: point, on: page) }
+        if let frameStart { layer(for: frameStart.page).framed = framed(event) }
         // A stroke stays on the page it began on.
         guard let (page, mark) = stroke, case .ink(var points, let width) = mark.shape, let (_, point) = place(event, on: page), let last = points.last else { return }
         // Points too close to the last one add size without changing the line.
@@ -394,6 +421,13 @@ final class PointedPDFView: PDFView {
             stroke = nil
             layer(for: page).stroke = nil
             reader?.marks.add(mark)
+        }
+        if let (page, _) = frameStart {
+            let area = framed(event)
+            frameStart = nil
+            layer(for: page).framed = nil
+            // Not for a mere click.
+            if let area, area.width > 8, area.height > 8 { reader?.framed(.init(page: number(of: page), area: area)) }
         }
         guard !takesMouse else { return }
         super.mouseUp(with: event)

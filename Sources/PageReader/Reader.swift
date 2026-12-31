@@ -48,6 +48,10 @@ final class Reader {
     let marks = Marks()
     let finder = Finder()
     let aloud = ReadAloud()
+    let outside = AskOutside()
+    let conversation = Conversation()
+    /// The words selected on the pages.
+    var selectedText: String?
     /// What the left column shows.
     enum Side: String, CaseIterable { case books = "本棚", contents = "目次", pages = "ページ", marks = "印", find = "検索" }
     var side = Side.books
@@ -80,6 +84,8 @@ final class Reader {
     @ObservationIgnored private let translator = Translator()
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var noteTask: Task<Void, Never>?
+    /// Notes are still to be written for the page.
+    @ObservationIgnored private var isNoting = false
     /// How often uncommon words are in the book.
     @ObservationIgnored private var wordCounts: Task<[String: Int], Never>?
     @ObservationIgnored private var saving: Task<Void, Never>?
@@ -184,6 +190,9 @@ final class Reader {
         noteTask?.cancel()
         wordCounts = nil
         aloud.stop()
+        outside.close()
+        conversation.clear()
+        selectedText = nil
         (explained, noteWork, pointedNote) = ([], .none, nil)
         marks.close()
         finder.close()
@@ -353,6 +362,28 @@ final class Reader {
 
     private func show(_ hit: Hit) { jump { $0.reveal(hit) } }
 
+    // MARK: Asking
+
+    /// A part of a page was framed to ask an outside AI about.
+    func framed(_ part: AskOutside.Part) {
+        if outside.parts.count < AskOutside.most { outside.parts.append(part) }
+        outside.what = .parts
+        marks.tool = .select
+        outside.isShown = true
+    }
+
+    /// Asks the AI on this Mac, which does one thing at a time: what it was writing waits.
+    func ask(_ question: String) {
+        guard let content, let page = view?.position?.page else { return }
+        let sentences = content.paragraphs.map { $0.sentences.map(\.text).joined(separator: " ") }
+        noteTask?.cancel()
+        summary.hold()
+        conversation.ask(question, page: page, text: sentences.joined(separator: "\n"), selection: selectedText, around: view?.selectionAround) { [weak self] in
+            guard let self, !self.conversation.isWriting else { return }
+            if self.isNoting { self.explain() } else { self.summary.goOn() }
+        }
+    }
+
     // MARK: Reading aloud
 
     func readAloud() {
@@ -417,10 +448,11 @@ final class Reader {
     /// read, because each takes the AI some seconds.
     func explain() {
         noteTask?.cancel()
+        isNoting = false
         (explained, noteWork, pointedNote) = ([], .none, nil)
         // The page on the screen comes before the summary: the AI does one thing at a time.
         summary.hold()
-        guard let content, let book, let document, !content.isJapanese, NoteWork.isWanted else { return summary.goOn() }
+        guard let content, let book, let document, !content.isJapanese, NoteWork.isWanted else { return rest() }
         var waiting: [(page: Int, paragraphs: [(index: Int, sentences: [String])])] = []
         for page in Set(content.places.map(\.sentence.page)).sorted() {
             if let saved = (try? library?.notes(of: book.id, page: page)) ?? nil {
@@ -432,13 +464,15 @@ final class Reader {
                 }))
             }
         }
-        guard !waiting.isEmpty else { return summary.goOn() }
-        let translating = work
+        guard !waiting.isEmpty else { return rest() }
+        isNoting = true
+        let translating = work, asking = conversation.task
         noteTask = Task {
             // The translation comes first, and pages only passed by are left alone.
             await translating?.value
             try? await Task.sleep(for: .milliseconds(800))
             let counts = await wordCounts?.value ?? [:]
+            await asking?.value
             do {
                 for (page, paragraphs) in waiting {
                     if Task.isCancelled { return }
@@ -455,9 +489,15 @@ final class Reader {
                 }
                 noteWork = .none
             } catch { if !Task.isCancelled { noteWork = .failed(error.localizedDescription) } }
-            if !Task.isCancelled { summary.goOn() }
+            if !Task.isCancelled {
+                isNoting = false
+                rest()
+            }
         }
     }
+
+    /// Nothing more to do for the page: the AI may go on with the summary.
+    private func rest() { if !conversation.isWriting { summary.goOn() } }
 
     private func explained(_ note: Note, on number: Int, of document: PDFDocument, _ content: PageContent) -> Explained {
         let wanted = SearchText(note.expression)

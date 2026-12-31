@@ -22,6 +22,8 @@ final class PageLayer: NSView {
     }
     /// The stroke being drawn.
     var stroke: Mark? { didSet { inks.needsDisplay = true } }
+    /// The part being framed, in the page's own points.
+    var framed: CGRect? { didSet { inks.needsDisplay = true } }
     /// The visible part of the page.
     let page: CGRect
 
@@ -60,6 +62,15 @@ final class PageLayer: NSView {
         for (places, color) in [(found, NSColor(hex: "#fde68a")), (foundNow, NSColor(hex: "#fb923c"))] {
             color.setFill()
             for box in places { NSBezierPath(roundedRect: box.offsetBy(dx: -page.minX, dy: -page.minY).insetBy(dx: -1, dy: 0), xRadius: 2, yRadius: 2).fill() }
+        }
+        if let framed {
+            let path = NSBezierPath(rect: framed.offsetBy(dx: -page.minX, dy: -page.minY))
+            NSColor(hex: "#3b82f6").withAlphaComponent(0.12).setFill()
+            path.fill()
+            NSColor(hex: "#3b82f6").setStroke()
+            path.lineWidth = 1.5
+            path.setLineDash([5, 3], count: 2, phase: 0)
+            path.stroke()
         }
         for mark in marks + (stroke.map { [$0] } ?? []) {
             let color = NSColor(hex: mark.color)

@@ -18,7 +18,7 @@ struct PageBar: View {
 
     /// Where there is little room, what also has a key or is seldom needed goes into menus.
     private func row(isNarrow: Bool) -> some View {
-        HStack(spacing: isNarrow ? 8 : 12) {
+        HStack(spacing: 8) {
             Picker("道具", selection: Bindable(reader.marks).tool) {
                 ForEach(Tool.allCases) { tool in
                     Label(tool.name, systemImage: tool.symbol).help("\(tool.name) (\(tool.key.uppercased())): \(tool.hint)").tag(tool)
@@ -37,6 +37,8 @@ struct PageBar: View {
                     .help((on ? "しおりを外す" : "しおりを付ける") + " (⌘D)").disabled(reader.content == nil)
                 Button(isReading ? "読み上げを終える" : "読み上げる", systemImage: isReading ? "speaker.wave.2.fill" : "speaker.wave.2") { if isReading { reader.aloud.stop() } else { reader.readAloud() } }
                     .help(isReading ? "読み上げを終える" : "見えている所から読み上げる。文字を選んでいれば、そこだけ")
+                Button("外部の AI に聞く", systemImage: "sparkles") { reader.outside.isShown.toggle() }.help("ページの画像を、ChatGPT などの外部の AI に見せて聞く")
+                    .popover(isPresented: Bindable(reader.outside).isShown, arrowEdge: .bottom) { AskOutsideView(reader: reader) }
             }
             Spacer(minLength: 0)
             Menu {
@@ -72,7 +74,7 @@ private struct PageBarButton: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.labelStyle(.iconOnly)
-            .frame(width: 28, height: 24)
+            .frame(width: 26, height: 24)
             .background(.primary.opacity(configuration.isPressed ? 0.15 : isPointedAt && isEnabled ? 0.07 : 0), in: .rect(cornerRadius: 6))
             .foregroundStyle(isEnabled ? .primary : .tertiary)
             .contentShape(.rect)

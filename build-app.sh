@@ -9,10 +9,15 @@ if [ "$1" = daily ]; then name="Page Reader"; id=io.github.mczkzk.page-reader; e
 # Offered for PDFs in the Finder, without becoming what opens them by itself. Only the daily one.
 types='<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>PDF</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array><string>com.adobe.pdf</string></array></dict></array>'
 [ "$1" = daily ] || types=
+# The one for trying things out has none, to be told apart in the Dock.
+[ "$1" != daily ] || types="$types<key>CFBundleIconFile</key><string>icon</string>"
 swift build -c release
 app=".build/$name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+# Left by a signing that was broken off, it would spoil the next one.
+rm -f "$app/Contents/MacOS/PageReader.cstemp"
 cp Sources/PageText/Resources/words.txt "$app/Contents/Resources/"
+[ "$1" != daily ] || cp Resources/icon.icns "$app/Contents/Resources/"
 cp .build/release/PageReader "$app/Contents/MacOS/PageReader"
 cat > "$app/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
