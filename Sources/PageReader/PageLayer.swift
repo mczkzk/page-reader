@@ -1,10 +1,9 @@
 import AppKit
 import PageText
 
-// A faint gray, not a color: it follows the pointer all the time, and must not look like a marker.
-// The page is white in dark mode too, the text beside it is not.
-let pointedOnPage = NSColor.black.withAlphaComponent(0.08)
-let pointedInText = NSColor.labelColor.withAlphaComponent(0.08)
+// Blue as in PDF Reader. Not yellow: that is what the marker looks like.
+let pointedOnPage = NSColor(hex: "#3b82f6").withAlphaComponent(0.25)
+let pointedInText = NSColor(hex: "#3b82f6").withAlphaComponent(0.2)
 
 /// Lies over one page and shows the marks and the sentence pointed at, without the page itself
 /// being drawn again. The page below takes the clicks.

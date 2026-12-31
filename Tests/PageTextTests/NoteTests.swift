@@ -3,11 +3,11 @@ import Testing
 @testable import PageText
 
 @Test func notesAreGivenAsSoonAsTheyAreWritten() {
-    let answer = #"{"notes": [{"expression":"watch out","meaning":"気をつける","easier":"\"{\" and } are text"}, {"expression":"give up","meaning":"あきらめる","easier":"句動詞"}]}"#
+    let answer = #"{"notes": [{"expression":"watch out","meaning":"気をつける","explanation":"\"{\" and } are text"}, {"expression":"give up","meaning":"あきらめる","explanation":"句動詞"}]}"#
     var stream = NoteStream(), given: [(Int, Note)] = []
     for (i, character) in answer.enumerated() { given += stream.add(String(character)).map { (i, $0) } }
     #expect(given.map(\.1.expression) == ["watch out", "give up"])
-    #expect(given[0].1.explanation == "≒ \"{\" and } are text")
+    #expect(given[0].1.explanation == "\"{\" and } are text")
     #expect(given[0].0 < answer.distance(from: answer.startIndex, to: answer.range(of: "give up")!.lowerBound), "before the rest is there")
     #expect(stream.isWhole)
     var nothing = NoteStream()
@@ -54,8 +54,9 @@ import Testing
     #expect(HardWords.pick(from: ["A cat is here."], most: 8).isEmpty)
 }
 
-@Test func anEasierWordIsGivenUnlessItIsTheSame() {
-    var stream = NoteStream()
-    let notes = stream.add(#"{"notes": [{"expression": "seldom", "meaning": "めったに", "easier": "rarely"}, {"expression": "sole", "meaning": "唯一の", "easier": "Sole"}, {"expression": "drain", "meaning": "減らす", "easier": "減らす"}]}"#)
-    #expect(notes.map(\.explanation) == ["≒ rarely", "", ""] && stream.isWhole)
+@Test func everydayWordsAreNoTerms() {
+    #expect(HardWords.isEveryday("email") && HardWords.isEveryday("important information"))
+    #expect(!HardWords.isEveryday("load balancer") && !HardWords.isEveryday("WebSocket") && !HardWords.isEveryday("cache"))
+    let term = Note(expression: "capricious", meaning: "", explanation: "")
+    #expect(HardWords.pick(from: ["A capricious wind."], most: 3, besides: [term]).isEmpty)
 }

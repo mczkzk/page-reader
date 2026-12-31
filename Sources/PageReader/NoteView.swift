@@ -54,14 +54,15 @@ struct NoteStatus: View {
 }
 
 extension Note {
-    /// The expression, its meaning and an easier word for it, on a line.
-    func written(indent: CGFloat) -> NSAttributedString {
+    /// The expression and its meaning on a line, the explanation below.
+    func written(isLast: Bool) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
-        (style.lineHeightMultiple, style.paragraphSpacing, style.firstLineHeadIndent, style.headIndent) = (1.25, 5, indent, indent)
+        (style.lineHeightMultiple, style.paragraphSpacing, style.firstLineHeadIndent, style.headIndent) = (1.25, isLast ? 16 : 6, 16, 16)
         func piece(_ text: String, _ font: NSFont, _ color: NSColor) -> NSAttributedString { NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style]) }
-        let whole = NSMutableAttributedString(attributedString: piece(expression, .boldSystemFont(ofSize: 13), .labelColor))
-        whole.append(piece("  \(meaning)", .systemFont(ofSize: 13), .labelColor))
-        if !explanation.isEmpty { whole.append(piece("  \(explanation)", .systemFont(ofSize: 12), .secondaryLabelColor)) }
+        let whole = NSMutableAttributedString(attributedString: piece(expression, .boldSystemFont(ofSize: 12), .labelColor))
+        whole.append(piece(" … \(meaning)", .systemFont(ofSize: 12), .secondaryLabelColor))
+        // Within the paragraph, so that no gap comes between them.
+        if !explanation.isEmpty { whole.append(piece("\u{2028}\(explanation)", .systemFont(ofSize: 12), .secondaryLabelColor)) }
         whole.append(piece("\n", .systemFont(ofSize: 12), .labelColor))
         return whole
     }

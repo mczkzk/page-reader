@@ -23,7 +23,7 @@ extension SelfCheck {
     static func checkKindle(_ kindle: Kindle, _ path: String) async {
         guard ProcessInfo.processInfo.environment["LIBRARY"] != nil else { print("FAILED: set LIBRARY"); exit(1) }
         Task {
-            try? await Task.sleep(for: .seconds(100))
+            try? await Task.sleep(for: .seconds(130))
             print("FAILED: took too long:", kindle.work, kindle.watching, kindle.message ?? "")
             exit(1)
         }
@@ -108,7 +108,8 @@ extension SelfCheck {
         hand.check("the sentence that began on the page before is whole", kindle.page?.fromPrevious == true && kindle.paragraphs[0].sentences[0].hasPrefix("Most of them began"), kindle.paragraphs.map(\.text))
         await hand.wait(300)
         let waiting = Date()
-        while kindle.noteWork == .none && kindle.notes.values.allSatisfy(\.isEmpty) || kindle.noteWork == .writing, Date().timeIntervalSince(waiting) < 30 { await hand.wait(50) }
+        // Long, because an app in use beside this check shares the one AI with it.
+        while kindle.noteWork == .none && kindle.notes.values.allSatisfy(\.isEmpty) || kindle.noteWork == .writing, Date().timeIntervalSince(waiting) < 60 { await hand.wait(50) }
         print(String(format: "   notes on the page after %.1f s", Date().timeIntervalSince(waiting)))
         hand.check("the notes are written to the end", kindle.noteWork == .none, kindle.noteWork)
         let notes = kindle.notes

@@ -152,9 +152,9 @@ if arguments[1] == "columns" {
         // How long the reader waits for the first note on a page, and for all of them.
         let model = try await LocalAI.shared.model()
         for number in arguments.dropFirst(3).compactMap({ Int($0) }) {
-            let picks = HardWords.pick(from: segments(of: pdf.page(at: number - 1)!).flatMap { $0.sentences.map(\.text) }, most: 8), start = Date()
+            let start = Date()
             print("page \(number), \(model)")
-            try await LocalAI.shared.explain(picks, model: model) { print(String(format: "  %5.1f s  %@ … %@  %@", Date().timeIntervalSince(start), $0.expression, $0.meaning, $0.explanation)) }
+            try await LocalAI.shared.explain(segments(of: pdf.page(at: number - 1)!).map { $0.sentences.map(\.text) }, terms: 5, words: 5, model: model) { print(String(format: "  %5.1f s  [%d] %@ … %@  %@", Date().timeIntervalSince(start), $0, $1.expression, $1.meaning, $1.explanation)) }
             print(String(format: "  %5.1f s  the end", Date().timeIntervalSince(start)))
         }
     } else if arguments[1] == "reuse" {

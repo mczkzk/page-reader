@@ -28,6 +28,8 @@ final class Reader {
     /// A note on hard English and where its words are on the page.
     struct Explained: Equatable {
         let page: Int
+        /// The one it is shown below, by its place among those of the page.
+        let paragraph: Int
         let note: Note
         let boxes: [CGRect]
     }
@@ -360,12 +362,15 @@ final class Reader {
         noteTask?.cancel()
         (explained, noteWork, pointedNote) = ([], .none, nil)
         guard let content, let book, let document, !content.isJapanese, NoteWork.isWanted else { return }
-        var waiting: [(page: Int, sentences: [String])] = []
+        var waiting: [(page: Int, paragraphs: [(index: Int, sentences: [String])])] = []
         for page in Set(content.places.map(\.sentence.page)).sorted() {
             if let saved = (try? library?.notes(of: book.id, page: page)) ?? nil {
-                explained += saved.map { explained($0, on: page, of: document) }
+                explained += saved.map { explained($0, on: page, of: document, content) }
             } else {
-                waiting.append((page, content.places.filter { $0.sentence.page == page }.map(\.sentence.text)))
+                waiting.append((page, content.paragraphs.enumerated().compactMap { index, paragraph in
+                    let sentences = paragraph.sentences.filter { $0.page == page }.map(\.text)
+                    return sentences.isEmpty ? nil : (index, sentences)
+                }))
             }
         }
         guard !waiting.isEmpty else { return }
@@ -376,18 +381,15 @@ final class Reader {
             try? await Task.sleep(for: .milliseconds(800))
             let counts = await wordCounts?.value ?? [:]
             do {
-                for (page, sentences) in waiting {
-                    let picks = await Task.detached { HardWords.pick(from: sentences, most: 8, counts: counts) }.value
+                for (page, paragraphs) in waiting {
                     if Task.isCancelled { return }
-                    var notes: [Note] = [], model = "none"
-                    if !picks.isEmpty {
-                        noteWork = .writing
-                        model = try await LocalAI.shared.model()
-                        try await LocalAI.shared.explain(picks, model: model) { note in
-                            guard !Task.isCancelled else { return }
-                            notes.append(note)
-                            explained.append(explained(note, on: page, of: document))
-                        }
+                    noteWork = .writing
+                    let model = try await LocalAI.shared.model()
+                    var notes: [Note] = []
+                    try await LocalAI.shared.explain(paragraphs.map(\.sentences), terms: 5, words: 5, counts: counts, model: model) { _, note in
+                        guard !Task.isCancelled else { return }
+                        notes.append(note)
+                        explained.append(explained(note, on: page, of: document, content))
                     }
                     if Task.isCancelled { return }
                     if books.contains(where: { $0.id == book.id }) { attempt { try library?.save(notes, of: book.id, page: page, model: model) } }
@@ -397,9 +399,13 @@ final class Reader {
         }
     }
 
-    private func explained(_ note: Note, on number: Int, of document: PDFDocument) -> Explained {
-        guard let page = document.page(at: number - 1), let range = SearchText(page.string ?? "").ranges(of: SearchText(note.expression)).first else { return Explained(page: number, note: note, boxes: []) }
-        return Explained(page: number, note: note, boxes: boxes(of: range, on: page))
+    private func explained(_ note: Note, on number: Int, of document: PDFDocument, _ content: PageContent) -> Explained {
+        let wanted = SearchText(note.expression)
+        let paragraph = content.paragraphs.firstIndex { paragraph in
+            !SearchText(paragraph.sentences.filter { $0.page == number }.map(\.text).joined(separator: " ")).ranges(of: wanted).isEmpty
+        } ?? content.paragraphs.count - 1
+        guard let page = document.page(at: number - 1), let range = SearchText(page.string ?? "").ranges(of: wanted).first else { return Explained(page: number, paragraph: paragraph, note: note, boxes: []) }
+        return Explained(page: number, paragraph: paragraph, note: note, boxes: boxes(of: range, on: page))
     }
 
     /// What is pointed at beside the page: a sentence, or the words of a note.

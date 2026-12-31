@@ -68,11 +68,14 @@ public actor LocalAI {
         return answer
     }
 
-    private func request(_ path: String, _ body: [String: Any]?) throws -> URLRequest {
+    private func request(_ path: String, _ body: [String: Any]?, format: String? = nil) throws -> URLRequest {
         var request = URLRequest(url: address.appending(path: path))
         if let body {
             request.httpMethod = "POST"
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            var data = try JSONSerialization.data(withJSONObject: body)
+            // Put in as it is, to keep its order.
+            if let format { data = Data(#"{"format": \#(format), "#.utf8) + data.dropFirst() }
+            request.httpBody = data
         }
         return request
     }
@@ -95,40 +98,76 @@ public actor LocalAI {
 
     // MARK: Notes
 
-    /// Explains expressions in Japanese, each as it is meant in its sentence. `found` gets each as
-    /// soon as it is written, because all of them take long.
-    public func explain(_ picks: [HardWords.Pick], model: String, found: @MainActor (Note) -> Void) async throws {
+    /// Explains in Japanese what a learner may not know in some paragraphs, each given as its
+    /// sentences: the terms of the subject, picked by the AI, then hard English words, picked by
+    /// `HardWords`. `found` gets each as soon as it is written, because all of them take long, with
+    /// the paragraph that it is first in.
+    public func explain(_ paragraphs: [[String]], terms: Int, words: Int, counts: [String: Int] = [:], model: String, found: @MainActor (Int, Note) -> Void) async throws {
+        let texts = paragraphs.map { SearchText(mendedWords($0.joined(separator: " "))) }
+        func place(of expression: String) -> Int? { texts.firstIndex { !$0.ranges(of: SearchText(expression)).isEmpty } }
+
+        var given: [Note] = []
+        try await write("""
+            <text>
+            \(paragraphs.map { mendedWords($0.joined(separator: " ")) }.joined(separator: "\n\n"))
+            </text>
+
+            Above is a part of a book. First tell its "kind": "technical" if it teaches a subject with terms of its own, such as computing, science or law, or "general" if it is a story or about daily life. A general text has no notes.
+
+            Its Japanese reader is new to the subject. Pick the technical terms in it that this reader has to understand to follow it, at most \(terms), in the order of the text. Leave out names of people and companies, everyday words such as "email", "user" or "website", and phrases that are clear from their words. If there are none, return an empty list.
+
+            - "expression": the term, copied exactly from the text, 1 to 4 words.
+            - "meaning": what it is called in Japanese, only the name.
+            - "explanation": 1 or 2 natural Japanese sentences: what it is, and what it is used for. Explain the term itself, without speaking of "this text".
+
+            Return JSON {"kind": "...", "notes": [...]}.
+            """, kinds: ["technical", "general"], count: 0...terms, model: model) { note in
+            // The AI was told to copy, but now and then it makes one up, or gives one twice.
+            guard let place = place(of: note.expression), !HardWords.isEveryday(note.expression), !given.contains(where: { $0.expression.lowercased() == note.expression.lowercased() }) else { return }
+            given.append(note)
+            found(place, note)
+        }
+
+        let picks = HardWords.pick(from: paragraphs.flatMap(\.self), most: words, counts: counts, besides: given)
         guard !picks.isEmpty else { return }
-        let list = picks.enumerated().map { "\($0 + 1). \"\($1.expression)\" in: \(mendedWords($1.sentence))" }.joined(separator: "\n")
-        let content = """
+        var next = 0
+        try await write("""
             A Japanese learner of English reads a book and does not know these \(picks.count) expressions:
 
-            \(list)
+            \(picks.enumerated().map { "\($0 + 1). \"\($1.expression)\" in: \(mendedWords($1.sentence))" }.joined(separator: "\n"))
 
             Explain each for this learner, in the same order.
             - "meaning": its Japanese meaning in that sentence, 1 to 3 words as in a dictionary, no sentence.
-            - "easier": an easier English word or phrase that could stand in its place. English, never Japanese.
+            - "explanation": 2 short, natural Japanese sentences. The first tells what the expression means in general, in other words than "meaning". The second tells what exactly it says in that sentence.
 
-            For example, for "reluctant" in "She was reluctant to leave.":
-            {"expression": "reluctant", "meaning": "気が進まない", "easier": "unwilling"}
+            For example, for "reluctant" in "The team was reluctant to change the old system.":
+            {"expression": "reluctant", "meaning": "気が進まない", "explanation": "嫌だと断るほどではないが、できればやりたくない気持ちを言います。ここでは、チームが古いシステムを変えるのをためらっていたということです。"}
 
             Return JSON {"notes": [...]} with exactly \(picks.count) entries.
-            """
-        let fields: [String: [String: String]] = ["expression": ["type": "string"], "meaning": ["type": "string"], "easier": ["type": "string", "pattern": "^[a-z][a-z ' -]{1,30}$"]]
+            """, count: picks.count...picks.count, model: model) { note in
+            guard next < picks.count else { return }
+            // As it is in the text, whatever the AI made of it.
+            let expression = picks[next].expression
+            found(place(of: expression) ?? 0, Note(expression: expression, meaning: note.meaning, explanation: note.explanation))
+            next += 1
+        }
+    }
+
+    private func write(_ content: String, kinds: [String] = [], count: ClosedRange<Int>, model: String, found: @MainActor (Note) -> Void) async throws {
+        // The AI writes the fields in the order of this description, and thinks in that order: what an
+        // expression means before the explanation. A Swift dictionary would shuffle them.
+        let note = #"{"type": "object", "required": ["expression", "meaning", "explanation"], "properties": {"expression": {"type": "string"}, "meaning": {"type": "string"}, "explanation": {"type": "string"}}}"#
+        let kind = kinds.isEmpty ? ("", "") : (#""kind", "#, #""kind": {"type": "string", "enum": ["\#(kinds.joined(separator: #"", ""#))"]}, "#)
+        let format = #"{"type": "object", "required": [\#(kind.0)"notes"], "properties": {\#(kind.1)"notes": {"type": "array", "minItems": \#(count.lowerBound), "maxItems": \#(count.upperBound), "items": \#(note)}}}"#
         var body: [String: Any] = [
             "model": model,
             "messages": [
-                ["role": "system", "content": "You are a Japanese teacher of English. You write short, correct, natural Japanese."],
+                ["role": "system", "content": "You are a Japanese teacher who explains books in English. You write short, correct, natural Japanese."],
                 ["role": "user", "content": content],
             ],
-            "format": [
-                "type": "object", "required": ["notes"],
-                "properties": ["notes": ["type": "array", "minItems": picks.count, "maxItems": picks.count, "items": [
-                    "type": "object", "required": ["expression", "meaning", "easier"], "properties": fields,
-                ] as [String: Any]] as [String: Any]],
-            ] as [String: Any],
-            // Ollama reads only the first 4096 tokens by default, which could silently cut the list.
-            "options": ["num_ctx": 8192, "temperature": 0.2],
+            // Ollama reads only the first 4096 tokens by default, which could silently cut the text.
+            // An answer that goes on and on is ended.
+            "options": ["num_ctx": 8192, "temperature": 0.2, "num_predict": 1500],
         ]
         if await canThink(model) { body["think"] = false }
 
@@ -137,21 +176,25 @@ public actor LocalAI {
             let message: Message?
             let error: String?
         }
-        var given = 0, answer = NoteStream()
+        var answer = NoteStream(), begun = ""
         do {
-            let (bytes, response) = try await session.bytes(for: request("chat", body))
+            let (bytes, response) = try await session.bytes(for: request("chat", body, format: format))
             let isRight = (response as? HTTPURLResponse)?.statusCode == 200
             // One JSON object per line, each with the next piece of the answer.
             for try await line in bytes.lines {
                 guard isRight else { throw Problem.refused(String(line.prefix(200))) }
                 let piece = try JSONDecoder().decode(Piece.self, from: Data(line.utf8))
                 if let error = piece.error { throw Problem.refused(error) }
-                for note in answer.add(piece.message?.content ?? "") {
-                    guard given < picks.count else { break }
-                    // As it is in the text, whatever the AI made of it.
-                    await found(Note(expression: picks[given].expression, meaning: note.meaning, explanation: note.explanation))
-                    given += 1
+                let content = piece.message?.content ?? ""
+                if !kinds.isEmpty, begun.count < 40 {
+                    begun += content
+                    if begun.contains("general") {
+                        // Or Ollama would go on writing, and the next request wait for it.
+                        bytes.task.cancel()
+                        return
+                    }
                 }
+                for note in answer.add(content) { await found(note) }
             }
             try Task.checkCancellation()
             // Cut off halfway, it must not be taken for all there is.
@@ -165,16 +208,6 @@ private func mendedWords(_ text: String) -> String { text.replacingOccurrences(o
 
 /// Takes the answer `{"notes": [{...}, ...]}` in pieces and gives each note once it is complete.
 struct NoteStream {
-    /// No sentence of explanation is asked for: a small AI only says the meaning again in it.
-    private struct Answer: Decodable {
-        let expression, meaning, easier: String
-
-        var note: Note {
-            guard easier.contains(where: { $0.isASCII && $0.isLetter }), easier.lowercased() != expression.lowercased() else { return Note(expression: expression, meaning: meaning, explanation: "") }
-            return Note(expression: expression, meaning: meaning, explanation: "≒ \(easier)")
-        }
-    }
-
     private var object: [UInt8] = []
     private var depth = 0
     private var isInString = false, isEscaped = false
@@ -196,7 +229,7 @@ struct NoteStream {
                 if depth == 2 { object = [byte] }
             case UInt8(ascii: "}"):
                 depth -= 1
-                if depth == 1, let answer = try? JSONDecoder().decode(Answer.self, from: Data(object)) { notes.append(answer.note) }
+                if depth == 1, let note = try? JSONDecoder().decode(Note.self, from: Data(object)) { notes.append(note) }
                 if depth == 0 { isWhole = true }
             default: break
             }

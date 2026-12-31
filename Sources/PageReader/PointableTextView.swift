@@ -18,6 +18,34 @@ class PointableTextView: NSTextView {
         return scroll
     }
 
+    /// The notes below each paragraph. A line at their left tells them from the text.
+    var asides: [NSRange] = [] { didSet { needsDisplay = true } }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let layoutManager, let textContainer else { return }
+        NSColor(hex: "#facc15").setFill()
+        for aside in asides where NSMaxRange(aside) <= textStorage?.length ?? 0 {
+            let box = layoutManager.boundingRect(forGlyphRange: layoutManager.glyphRange(forCharacterRange: aside, actualCharacterRange: nil), in: textContainer)
+            CGRect(x: textContainerOrigin.x + textContainer.lineFragmentPadding, y: box.minY + textContainerOrigin.y, width: 2, height: box.height).fill()
+        }
+    }
+
+    /// Puts in a new text and leaves the line being read where it is on the screen, though more was
+    /// put in above it. `before` and `after` are the same pieces of text in the old and the new one.
+    func replace(with text: NSAttributedString, before: [NSRange], after: [NSRange]) {
+        let top = visibleRect.minY
+        func height(_ range: NSRange) -> CGFloat? { range.length > 0 ? place(ofLetterAt: range.location)?.y : nil }
+        var kept: (index: Int, height: CGFloat)?
+        // At the very top the reader sees the beginning, and goes on seeing it.
+        if top > 1, before.count == after.count, let index = before.firstIndex(where: { height($0) ?? 0 > top }) { kept = (index, height(before[index])!) }
+        textStorage?.setAttributedString(text)
+        guard let kept, let now = height(after[kept.index]) else { return }
+        // The view must have its new height before it can scroll that far.
+        sizeToFit()
+        scroll(CGPoint(x: 0, y: top + now - kept.height))
+    }
+
     func mark(_ ranges: [NSRange]) {
         guard let layoutManager else { return }
         layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0))

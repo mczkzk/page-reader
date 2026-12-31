@@ -40,9 +40,16 @@ final class PointedTextView: PointableTextView {
         let style = NSMutableParagraphStyle()
         style.lineHeightMultiple = 1.35
         style.paragraphSpacing = 12
+        let tight = style.mutableCopy() as! NSMutableParagraphStyle
+        tight.paragraphSpacing = 5
         let whole = NSMutableAttributedString()
+        let before = turned ? [] : sentenceRanges.map(\.range)
         sentenceRanges = []
-        for paragraph in content?.paragraphs ?? [] {
+        noteRanges = Array(repeating: NSRange(), count: notes.count)
+        var asides: [NSRange] = []
+        for (i, paragraph) in (content?.paragraphs ?? []).enumerated() {
+            let below = notes.indices.filter { notes[$0].paragraph == i }
+            let style = below.isEmpty ? style : tight
             for sentence in paragraph.sentences {
                 let translation = translations[sentence]
                 // A sentence still waiting shows its original in gray.
@@ -60,17 +67,16 @@ final class PointedTextView: PointableTextView {
                 whole.append(piece)
             }
             whole.append(NSAttributedString(string: "\n", attributes: [.paragraphStyle: style]))
+            let start = whole.length
+            for index in below {
+                let written = notes[index].note.written(isLast: index == below.last)
+                noteRanges[index] = NSRange(location: whole.length, length: written.length - 1)
+                whole.append(written)
+            }
+            if whole.length > start { asides.append(NSRange(location: start, length: whole.length - start - 1)) }
         }
-        noteRanges = []
-        if !notes.isEmpty {
-            whole.append(NSAttributedString(string: "英語の表現\n", attributes: [.font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style]))
-        }
-        for explained in notes {
-            let written = explained.note.written(indent: 0)
-            noteRanges.append(NSRange(location: whole.length, length: written.length - 1))
-            whole.append(written)
-        }
-        textStorage?.setAttributedString(whole)
+        replace(with: whole, before: before, after: sentenceRanges.map(\.range))
+        self.asides = asides
         (marked, markedNote) = (nil, nil)
         if turned { scroll(.zero) }
     }

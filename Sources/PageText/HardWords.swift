@@ -52,6 +52,12 @@ public enum HardWords {
         [ranks[word.lemma], ranks[word.text.lowercased()]].compactMap(\.self).min()
     }
 
+    /// Made of nothing but the most ordinary words: "email", "important information".
+    static func isEveryday(_ term: String) -> Bool {
+        let words = words(of: term).filter { $0.text.contains(where: \.isLetter) }
+        return !words.isEmpty && words.allSatisfy { rank($0) ?? .max < 1250 }
+    }
+
     /// Clear to who knows the word in it: "tightly", "unrealistic", "reconsider".
     private static func isMadeOfKnown(_ word: Word) -> Bool {
         func isKnown(_ word: some StringProtocol) -> Bool { ranks[String(word), default: .max] < known }
@@ -75,10 +81,11 @@ public enum HardWords {
     // "to" is left out: it is mostly the one of "want to go".
     private static let particles: Set = ["up", "out", "off", "down", "over", "away", "back", "along", "through", "around", "apart", "aside", "ahead", "forward", "behind", "on", "in", "by"]
 
-    /// At most `most` expressions, in the order of the text.
-    public static func pick(from sentences: [String], most: Int, counts: [String: Int] = [:]) -> [Pick] {
+    /// At most `most` expressions, in the order of the text, without the words of `terms`, which are
+    /// explained already.
+    public static func pick(from sentences: [String], most: Int, counts: [String: Int] = [:], besides terms: [Note] = []) -> [Pick] {
         guard !ranks.isEmpty else { return [] }
-        var found: [(pick: Pick, worth: Int)] = [], seen: Set<String> = []
+        var found: [(pick: Pick, worth: Int)] = [], seen = Set(terms.flatMap { words(of: $0.expression).map(\.lemma) })
         for sentence in sentences {
             let words = words(of: sentence)
             for (i, word) in words.enumerated() {

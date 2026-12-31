@@ -74,8 +74,8 @@ public final class Library {
 
     private func migrate() throws {
         let version = Int(try db.rows("PRAGMA user_version")[0][0] ?? "") ?? 0
-        guard [0, 10, 11, 12].contains(version) else {
-            throw DatabaseError(errorDescription: version > 12 ? "この本棚は、新しい版の Page Reader で作られています。" : "PDF Reader を最新の版で一度開いてから、もう一度試してください。")
+        guard [0, 10, 11, 12, 13].contains(version) else {
+            throw DatabaseError(errorDescription: version > 13 ? "この本棚は、新しい版の Page Reader で作られています。" : "PDF Reader を最新の版で一度開いてから、もう一度試してください。")
         }
         try db.together {
             if version == 0 { try db.run(version10) }
@@ -118,6 +118,10 @@ public final class Library {
                     );
                     PRAGMA user_version = 12;
                     """)
+            }
+            if version < 13 {
+                // The first notes were single words, without the explanation. They are written again.
+                try db.run("DELETE FROM page_notes; PRAGMA user_version = 13")
             }
         }
     }

@@ -180,24 +180,17 @@ final class Kindle {
             try? await Task.sleep(for: .milliseconds(800))
             if Task.isCancelled { return }
             do {
-                var model = "none"
-                for i in waiting {
-                    let picks = HardWords.pick(from: paragraphs[i].sentences, most: 3)
-                    var written: [Note] = []
-                    if !picks.isEmpty {
-                        if noteWork != .writing {
-                            noteWork = .writing
-                            model = try await LocalAI.shared.model()
-                        }
-                        try await LocalAI.shared.explain(picks, model: model) { note in
-                            guard !Task.isCancelled else { return }
-                            written.append(note)
-                            notes[i] = written
-                        }
-                    }
-                    if Task.isCancelled { return }
-                    try? memory?.keep(written, on: paragraphs[i].text, model: model)
+                noteWork = .writing
+                let model = try await LocalAI.shared.model()
+                // Once for the page and not for every paragraph, which would take much longer.
+                var written: [Int: [Note]] = [:]
+                try await LocalAI.shared.explain(waiting.map { paragraphs[$0].sentences }, terms: 5, words: 5, model: model) { place, note in
+                    guard !Task.isCancelled else { return }
+                    written[waiting[place], default: []].append(note)
+                    notes[waiting[place]] = written[waiting[place]]
                 }
+                if Task.isCancelled { return }
+                for i in waiting { try? memory?.keep(written[i] ?? [], on: paragraphs[i].text, model: model) }
                 noteWork = .none
             } catch { if !Task.isCancelled { noteWork = .failed(error.localizedDescription) } }
         }

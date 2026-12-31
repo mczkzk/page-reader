@@ -85,7 +85,9 @@ final class KindleTextView: PointableTextView {
         let turned = shown?.turn != turn
         shown = (paragraphs, notes, closed, turn)
         let whole = NSMutableAttributedString()
+        let before = turned ? [] : places.map(\.range)
         (places, notePlaces) = ([], [])
+        var asides: [NSRange] = []
         func style(indent: CGFloat, after: CGFloat) -> NSParagraphStyle {
             let style = NSMutableParagraphStyle()
             (style.lineHeightMultiple, style.paragraphSpacing, style.firstLineHeadIndent, style.headIndent) = (1.3, after, indent, indent)
@@ -95,7 +97,7 @@ final class KindleTextView: PointableTextView {
             if let place { places.append((place, NSRange(location: whole.length, length: (text as NSString).length))) }
             whole.append(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: color, .paragraphStyle: style]))
         }
-        let plain = style(indent: 0, after: 4), last = style(indent: 0, after: 14), below = style(indent: 12, after: 14)
+        let plain = style(indent: 0, after: 4), last = style(indent: 0, after: 14)
         // Otherwise the reader would look for these words on the page in vain.
         if page?.fromPrevious == true { add("↑ 前のページから続く文を、つなげて訳しています\n", 11, .secondaryLabelColor, plain) }
         for (i, paragraph) in paragraphs.enumerated() {
@@ -111,19 +113,22 @@ final class KindleTextView: PointableTextView {
             add("\n", 14, .labelColor, first)
             // Until it is translated, the English stands in its place already.
             guard isOpen, !isWaiting else { continue }
-            let start = whole.length
+            let start = whole.length, explained = notes[i] ?? [], below = style(indent: 0, after: explained.isEmpty ? 14 : 5)
             for (j, sentence) in paragraph.sentences.enumerated() { add(sentence + " ", 12, .secondaryLabelColor, below, Place(paragraph: i, sentence: j)) }
             let english = SearchText(whole.attributedSubstring(from: NSRange(location: start, length: whole.length - start)).string)
             add("\n", 12, .labelColor, below)
-            for note in notes[i] ?? [] {
-                let written = note.written(indent: 12)
+            let notesStart = whole.length
+            for (j, note) in explained.enumerated() {
+                let written = note.written(isLast: j == explained.count - 1)
                 let words = english.ranges(of: SearchText(note.expression)).first.map { NSRange(location: start + $0.location, length: $0.length) }
                 notePlaces.append((i, NSRange(location: whole.length, length: written.length - 1), words))
                 whole.append(written)
             }
+            if !explained.isEmpty { asides.append(NSRange(location: notesStart, length: whole.length - notesStart - 1)) }
         }
         if page?.intoNext == true { add("↓ 次のページへ続く文を、つなげて訳しています\n", 11, .secondaryLabelColor, plain) }
-        textStorage?.setAttributedString(whole)
+        replace(with: whole, before: before, after: places.map(\.range))
+        self.asides = asides
         pointed = []
         // A new page is read from its beginning.
         if turned { scroll(.zero) }
