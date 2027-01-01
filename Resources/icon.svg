@@ -1,8 +1,8 @@
-<!-- An open book with A on one page and あ on the other: a book read beside its translation. Red is the color PDF apps share. The ground, gray with a pale yellow corner at the top right, is the same in all of the owner's icons. The letters are outlines of Noto Sans JP Black (SIL Open Font License 1.1), so no font is needed to draw this. After a change, draw it as PNGs of 16 to 1024 px in icon.iconset and run iconutil -c icns on that. -->
+<!-- An open book with A on one page and あ on the other: a book read beside its translation. Red is the color PDF apps share. The ground, nearly white and gray with a pale yellow corner at the top right, is the same in all of the owner's icons. The letters are outlines of Noto Sans JP Black (SIL Open Font License 1.1), so no font is needed to draw this. After a change, draw it as PNGs of 16 to 1024 px in icon.iconset and run iconutil -c icns on that. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
     <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="100" y1="100" x2="924" y2="924"><stop offset="0" stop-color="#fff3c4"/><stop offset="1" stop-color="#ffecaa"/></linearGradient>
-    <linearGradient id="middle" gradientUnits="userSpaceOnUse" x1="100" y1="100" x2="924" y2="924"><stop offset="0" stop-color="#eff1f5"/><stop offset="1" stop-color="#eaecf2"/></linearGradient>
+    <linearGradient id="middle" gradientUnits="userSpaceOnUse" x1="100" y1="100" x2="924" y2="924"><stop offset="0" stop-color="#f8f9fb"/><stop offset="1" stop-color="#f4f5f9"/></linearGradient>
     <linearGradient id="dark" gradientUnits="userSpaceOnUse" x1="100" y1="100" x2="924" y2="924"><stop offset="0" stop-color="#e5e8ee"/><stop offset="1" stop-color="#dfe2ea"/></linearGradient>
     <clipPath id="ground"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
   </defs>
